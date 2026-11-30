@@ -21,7 +21,8 @@ var VERDICT = {
 	proxy:            { text: '走旁路由', color: '#2563eb' },
 	direct_whitelist: { text: '直连（直连白名单）', color: '#16a34a' },
 	direct_reserved:  { text: '直连（内网/保留段）', color: '#16a34a' },
-	cn_unknown:       { text: '直连（推定 CN）', color: '#16a34a' }
+	direct_cn:        { text: '直连（中国 IP）', color: '#16a34a' },
+	cn_unknown:       { text: '直连（中国 IP）', color: '#16a34a' }
 };
 
 return view.extend({
@@ -85,7 +86,7 @@ return view.extend({
 
 		return pb.card(_('单个地址归属'), [
 			E('p', { 'style': 'margin:0 0 .5em;font-size:92%;color:var(--pb-muted)' },
-				_('判定顺序与数据面一致：直连白名单 → 内网保留段 → 非 CN 集合 → 其余按 CN 直连。')),
+				_('判定顺序与数据面一致：直连白名单 → 内网保留段 → 正向直连集合（CN） → 未命中则走旁路由。')),
 			E('div', { 'class': 'pb-actions' }, [ input, btn ]),
 			this.refs.lookupBox
 		]);
@@ -156,12 +157,12 @@ return view.extend({
 
 	/* ---------------------------------------------------------- 规则原文 */
 	cardRules: function(d) {
-		var cb = pb.codeBlock(d.rules || _('（内核里没有引用集合的规则）'), '12em');
+		var cb = pb.codeBlock(d.rules || _('（内核里没有相关规则）'), '18em');
 
 		return pb.card(_('内核规则原文'), [
 			E('p', { 'style': 'margin:0 0 .5em;font-size:92%;color:var(--pb-muted)' },
-				_('mangle_prerouting 里引用目标集合的规则。第一行是循环兜底 drop，第二行是打标。' +
-				  '看计数器就知道命中情况：counters 不动就是没流量走过这条规则。')),
+				_('包含 mangle_prerouting 入口跳转、专用子链 pbrlite_prerouting（ct mark 快路径 + 首包查表 + 兜底）、' +
+				  '可选的 forward bypass_offload 与 dstnat_lan bypass_dns_redirect，以及检测到的加速引擎。')),
 			cb.node
 		]);
 	},
@@ -186,7 +187,7 @@ return view.extend({
 		return pb.card(_('诊断包'), [
 			E('p', { 'style': 'margin:0 0 .5em;font-size:92%;color:var(--pb-muted)' },
 				_('把环境、UCI 配置、导出变量、include 头部、规则原文、路由表、自检结果和日志' +
-				  '打成一个纯文本文件下载下来。不含那 1.1 万条 CIDR，可以直接贴出来。')),
+				  '打成一个纯文本文件下载下来。不含完整 CIDR 列表，可以直接贴出来。')),
 			E('div', { 'class': 'pb-actions' }, [
 				E('button', {
 					'type': 'button',

@@ -163,24 +163,26 @@ ensureStyle();
 // def 是 conf-export.sh 里的默认值，配置没写这个 option 时按它算，
 // 否则「没设置」和「设成默认值」会被误判成有改动。
 var FIELDS = [
-	{ key: 'main.enabled',       sect: 'main',   opt: 'enabled',      exp: 'ENABLED',     def: '1',              r: 'include', label: '启用分流' },
-	{ key: 'guard.enabled',      sect: 'guard',  opt: 'enabled',      exp: 'GUARD',       def: '1',              r: 'include', label: '循环兜底' },
-	{ key: 'lan.src_addr',       sect: 'lan',    opt: 'src_addr',     exp: 'SRC_ADDRS',   def: '',               r: 'include', label: '生效地址', list: true },
-	{ key: 'direct.dst',         sect: 'direct', opt: 'dst',          exp: 'DIRECT_DST',  def: '',               r: 'include', label: '直连白名单', list: true },
-	{ key: 'dae.mac',            sect: 'dae',    opt: 'mac',          exp: 'DAE_MAC',     def: '',               r: 'include', label: '旁路由 MAC' },
-	{ key: 'dae.next_hop',       sect: 'dae',    opt: 'next_hop',     exp: 'NEXT_HOP',    def: '192.168.0.253',  r: 'rule',    label: '旁路由地址' },
-	{ key: 'dae.lan_dev',        sect: 'dae',    opt: 'lan_dev',      exp: 'LAN_DEV',     def: 'br-lan',         r: 'rule',    label: 'LAN 接口' },
-	{ key: 'mark.value',         sect: 'mark',   opt: 'value',        exp: 'MARK_VALUE',  def: '0x010000',       r: 'both',    label: '打标值' },
-	{ key: 'mark.keep_mask',     sect: 'mark',   opt: 'keep_mask',    exp: 'MARK_MASK',   def: '0xff00ffff',     r: 'both',    label: '保留掩码' },
-	{ key: 'source.url',         sect: 'source', opt: 'url',          exp: 'SRC_URL',     def: 'https://ispip.clang.cn/all_cn.txt', r: 'include', label: '列表地址' },
-	{ key: 'source.min_entries',  sect: 'source', opt: 'min_entries', exp: 'MIN_ENTRIES', def: '5000',           r: 'none',    label: '条目下限' },
-	{ key: 'source.max_drift',    sect: 'source', opt: 'max_drift',   exp: 'MAX_DRIFT',   def: '40',             r: 'none',    label: '漂移阈值' },
-	{ key: 'nft.set_src',        sect: 'nft',    opt: 'set_src',      exp: 'SET_SRC',     def: 'pbrlite_src',    r: 'include', label: '源集合名' },
-	{ key: 'nft.set_dst',        sect: 'nft',    opt: 'set_dst',      exp: 'SET_DST',     def: 'pbrlite_notcn',  r: 'include', label: '目标集合名' },
-	{ key: 'nft.include',        sect: 'nft',    opt: 'include',      exp: 'INCLUDE',     def: '/usr/share/nftables.d/ruleset-post/30-pbr-lite.nft', r: 'include', label: 'include 路径' },
-	{ key: 'route.table_id',     sect: 'route',  opt: 'table_id',     exp: 'TABLE_ID',    def: '250',            r: 'rule',    label: '路由表号' },
-	{ key: 'route.table_name',   sect: 'route',  opt: 'table_name',   exp: 'TABLE_NAME',  def: 'pbrlite',        r: 'rule',    label: '路由表名' },
-	{ key: 'route.pref',         sect: 'route',  opt: 'pref',         exp: 'PREF',        def: '28000',          r: 'rule',    label: '规则优先级' }
+	{ key: 'main.enabled',            sect: 'main',   opt: 'enabled',             exp: 'ENABLED',        def: '1',              r: 'include', label: '启用分流', flag: true },
+	{ key: 'guard.enabled',           sect: 'guard',  opt: 'enabled',             exp: 'GUARD',          def: '1',              r: 'include', label: '循环兜底', flag: true },
+	{ key: 'lan.src_addr',            sect: 'lan',    opt: 'src_addr',            exp: 'SRC_ADDRS',      def: '',               r: 'include', label: '生效地址', list: true },
+	{ key: 'lan.bypass_dns_redirect', sect: 'lan',    opt: 'bypass_dns_redirect', exp: 'BYPASS_DNS',     def: '0',              r: 'include', label: '绕过 DNS 劫持', flag: true },
+	{ key: 'direct.dst',              sect: 'direct', opt: 'dst',                 exp: 'DIRECT_DST',     def: '',               r: 'include', label: '直连白名单', list: true },
+	{ key: 'dae.mac',                 sect: 'dae',    opt: 'mac',                 exp: 'DAE_MAC',        def: '',               r: 'include', label: '旁路由 MAC' },
+	{ key: 'dae.next_hop',            sect: 'dae',    opt: 'next_hop',            exp: 'NEXT_HOP',       def: '192.168.0.253',  r: 'rule',    label: '旁路由地址' },
+	{ key: 'dae.lan_dev',             sect: 'dae',    opt: 'lan_dev',             exp: 'LAN_DEV',        def: 'br-lan',         r: 'both',    label: 'LAN 接口' },
+	{ key: 'mark.value',              sect: 'mark',   opt: 'value',               exp: 'MARK_VALUE',     def: '0x010000',       r: 'both',    label: '打标值' },
+	{ key: 'mark.keep_mask',          sect: 'mark',   opt: 'keep_mask',           exp: 'MARK_MASK',      def: '0xff00ffff',     r: 'both',    label: '保留掩码' },
+	{ key: 'source.url',              sect: 'source', opt: 'url',                 exp: 'SRC_URL',        def: 'https://ispip.clang.cn/all_cn.txt', r: 'include', label: '列表地址' },
+	{ key: 'source.min_entries',      sect: 'source', opt: 'min_entries',         exp: 'MIN_ENTRIES',    def: '2000',           r: 'none',    label: '条目下限' },
+	{ key: 'source.max_drift',        sect: 'source', opt: 'max_drift',           exp: 'MAX_DRIFT',      def: '40',             r: 'none',    label: '漂移阈值' },
+	{ key: 'nft.set_src',             sect: 'nft',    opt: 'set_src',             exp: 'SET_SRC',        def: 'pbrlite_src',    r: 'include', label: '源集合名' },
+	{ key: 'nft.set_dst',             sect: 'nft',    opt: 'set_dst',             exp: 'SET_DST',        def: 'pbrlite_direct', r: 'include', label: '直连集合名' },
+	{ key: 'nft.include',             sect: 'nft',    opt: 'include',             exp: 'INCLUDE',        def: '/usr/share/nftables.d/ruleset-post/30-pbr-lite.nft', r: 'include', label: 'include 路径' },
+	{ key: 'route.table_id',          sect: 'route',  opt: 'table_id',            exp: 'TABLE_ID',       def: '250',            r: 'rule',    label: '路由表号' },
+	{ key: 'route.table_name',        sect: 'route',  opt: 'table_name',          exp: 'TABLE_NAME',     def: 'pbrlite',        r: 'rule',    label: '路由表名' },
+	{ key: 'route.pref',              sect: 'route',  opt: 'pref',                exp: 'PREF',           def: '28000',          r: 'rule',    label: '规则优先级' },
+	{ key: 'route.bypass_offload',    sect: 'route',  opt: 'bypass_offload',      exp: 'BYPASS_OFFLOAD', def: '1',              r: 'include', label: '跳过 flow offload', flag: true }
 ];
 
 // ---------------------------------------------------------------- 卡片
@@ -372,9 +374,9 @@ function radiusOf(changed) {
 
 function radiusText(r) {
 	if (r.include && r.rule)
-		return '会重建 nft 规则并重装路由表（约 10~15 秒）';
+		return '会重建 nft 规则并重装路由表（约 3~5 秒）';
 	if (r.include)
-		return '会重建 nft 规则并 reload fw4（约 8~12 秒）';
+		return '会重建 nft 规则并 reload fw4（约 2~4 秒）';
 	if (r.rule)
 		return '只需重装 ip rule / 路由表（约 1 秒）';
 	if (r.none)
@@ -843,9 +845,8 @@ function settingsPage(opts) {
 						return;
 
 					// Flag 有个坑：不勾选时 LuCI 的 write() 是 unset，读回来是 null，
-					// 和「没配置过、用默认值」分不开。而这两个开关的默认值都是开，
-					// 所以只能直接看 DOM 里的勾选状态。
-					if (f.key == 'main.enabled' || f.key == 'guard.enabled') {
+					// 和「没配置过、用默认值」分不开。所以所有 Flag 开关统一直接看 DOM 勾选状态。
+					if (f.flag) {
 						// 控件 id 是 widget.cbid.<config>.<section>.<option>
 						// （name 是随机生成的 cbXXXXXXXX，认不出来）
 						var el = root.querySelector('[id="widget.cbid.pbr-lite.%s.%s"]'.format(f.sect, f.opt));

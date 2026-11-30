@@ -89,6 +89,11 @@ return view.extend(pb.settingsPage({
 				? true : _('请填单个 IPv4 地址（不带掩码）');
 		};
 
+		o = s.option(form.Flag, 'bypass_dns_redirect', _('绕过主路由 DNS 劫持'));
+		o.default = '0';
+		o.rmempty = false;
+		o.description = _('若路由器防火墙开启了 53 端口强制劫持（Intercept-DNS），开启此项可放行上述设备的公网 DNS 查询（如 8.8.8.8:53），避免被主路由截回本地运营商污染 DNS，让旁路由（dae 等）正常接管分流解析。');
+
 		// ---------------- 直连白名单
 		s = m.section(form.NamedSection, 'direct', 'direct', _('直连白名单'));
 		s.description = _('这里的地址/网段即使不在中国列表里，也不会走旁路由（保持直连）。') +

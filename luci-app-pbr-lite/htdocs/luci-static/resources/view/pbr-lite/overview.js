@@ -144,12 +144,15 @@ return view.extend({
 				E('span', { 'id': 'pl-enabled' },
 					cfg.enabled == 1 ? badge(_('已启用'), 'ok') : badge(_('已停用'), 'idle')),
 				E('span', { 'class': 'pb-muted', 'style': 'margin-left:8px' },
-					_('兜底：%s').format(cfg.guard == 1 ? _('开') : _('关')))
+					_('兜底：%s · 跳过 offload：%s · 绕过 DNS 劫持：%s').format(
+						cfg.guard == 1 ? _('开') : _('关'),
+						cfg.bypass_offload == 1 ? _('开') : _('关'),
+						cfg.bypass_dns_redirect == 1 ? _('开') : _('关')))
 			]),
 			row(_('上次更新结果'), updateCell),
-			row(_('非中国地址条目'), [
+			row(_('直连地址条目'), [
 				E('strong', { 'id': 'pl-file' }, fmtNum(rt.file_entries)),
-				E('span', { 'class': 'pb-muted' }, _(' 条，生成的 include 不会每天变'))
+				E('span', { 'class': 'pb-muted' }, _(' 条（CN + 保留段 + 白名单，正向直连集合）'))
 			]),
 			row(_('规则源'), E('code', { 'style': 'word-break:break-all' }, cfg.src_url || '-')),
 			row(_('走代理的源地址'), E('code', { 'style': 'word-break:break-all' },
@@ -175,6 +178,9 @@ return view.extend({
 		this.refs.kernel = E('span');
 		this.refs.consistIcon = E('span');
 
+		var expectRules = (cfg.enabled != 1) ? 0 : (cfg.guard == 1 ? 4 : 2);
+		var rulesOk = (cfg.enabled != 1) || (rt.jump_ok == 1 && rt.rules >= expectRules);
+
 		var consistCard = card(_('数据一致性'), table([
 			row(_('文件 vs 内核'), [
 				this.refs.consistIcon,
@@ -190,16 +196,18 @@ return view.extend({
 				E('span', { 'class': 'pb-muted' }, ' / %s / %s'.format(
 					fmtBytes(rt.include_bytes), _('%d 行').format(rt.include_lines || 0)))
 			]),
-			row(_('nft 集合'), [
+			row(_('nft 直连集合'), [
 				E('code', {}, cfg.set_dst || '-'),
 				E('span', { 'class': 'pb-muted' },
 					rt.set_loaded == 1 ? _(' 已装载') : _(' 未装载'))
 			]),
-			row(_('规则引用'), [
+			row(_('子链规则'), [
 				E('span', { 'id': 'pl-rules' }, fmtNum(rt.rules)),
 				E('span', { 'class': 'pb-muted' },
-					_(' 条（期望 ≥ 2：一条打标、一条循环兜底）')),
-				rt.rules >= 2 ? badge(_('正常'), 'ok') : badge(_('异常'), 'err')
+					_(' 条（入口 jump：%s，期望 ≥ %d 条：ct mark 快路径 + 首包打标 + 兜底）')
+						.format(rt.jump_ok == 1 ? _('正常') : _('缺失'), expectRules)),
+				' ',
+				rulesOk ? badge(_('正常'), 'ok') : badge(_('异常'), 'err')
 			])
 		]));
 
@@ -211,7 +219,9 @@ return view.extend({
 		var counterBody = [ table([
 			row(_('打标命中'), [
 				E('strong', { 'id': 'pl-mpk' }, fmtNum(ctr.mark_packets)),
-				E('span', { 'class': 'pb-muted' }, ' ' + _('包 / %s').format(fmtBytes(ctr.mark_bytes)))
+				E('span', { 'class': 'pb-muted', 'id': 'pl-mbytes' }, ' ' + _('包 / %s').format(fmtBytes(ctr.mark_bytes))),
+				E('span', { 'class': 'pb-muted', 'id': 'pl-fpk', 'style': 'margin-left:8px' },
+					_('（其中 ct mark 快路径 %s 包）').format(fmtNum(ctr.fast_packets)))
 			]),
 			row(_('循环兜底丢弃'), [
 				E('strong', { 'id': 'pl-gpk' }, fmtNum(ctr.guard_packets)),
@@ -234,15 +244,16 @@ return view.extend({
 			])
 		]) ];
 
-		// flow offload 与 nft 计数天生互斥：被加速的包不再经过规则链，硬件加速更是
-		// 完全不进 CPU。所以开 offload 时上面的「打标命中」只是残余统计（实测差 50 倍），
-		// 必须在这一行下面说清楚，否则用户会把它当成真实流量。
 		if (rt.offload) {
+			var eng = rt.offload_detail || (rt.offload == 'hw' ? _('硬件加速') : _('软件加速'));
+			var offloadNote = (cfg.bypass_offload == 1)
+				? _('硬件/软件加速已开启（%s），且已对策略流启用「跳过 flow offload」：打标流计数器反映真实流量，国内直连与旁路由 WAN 出站隧道仍完整享有硬件加速。').format(eng)
+				: _('硬件/软件加速已开启（%s）：被卸载的包不经过 nft 规则链，上面的命中数只含未卸载的部分；同 LAN 单臂拓扑建议在高级设置中开启「策略流跳过 flow offload」。').format(eng);
+
 			counterBody.push(E('p', {
 				'class': 'pb-muted',
 				'style': 'margin:10px 0 0;font-size:12px;line-height:1.65'
-			}, _('flow offload 已开启（%s）：被加速的包不经过 nft 规则链，上面的命中数只含未卸载的部分，实际流量要大得多。')
-				.format(rt.offload == 'hw' ? _('硬件加速') : _('软件加速'))));
+			}, offloadNote));
 		}
 
 		var counterCard = card(_('计数与旁路由健康'), counterBody);
@@ -339,6 +350,8 @@ return view.extend({
 
 			var kind, msg;
 
+			var expectRules = (cfg.guard == 1) ? 4 : 2;
+
 			if (cfg.enabled != 1) {
 				kind = 'idle'; msg = _('分流已停用：规则没有下发，所有流量直连。');
 			}
@@ -349,11 +362,12 @@ return view.extend({
 				kind = 'err'; msg = _('文件与内核不一致：内核 %s 条，文件 %s 条。规则可能没装载成功，点下方「重新自检」定位。')
 					.format(fmtNum(rt.kernel_entries), fmtNum(rt.file_entries));
 			}
-			else if (rt.rules < 2) {
-				kind = 'warn'; msg = _('打标规则不完整（只有 %s 条引用集合）：循环兜底可能丢失。').format(rt.rules);
+			else if (rt.jump_ok != 1 || rt.rules < expectRules) {
+				kind = 'warn'; msg = _('子链规则不完整（入口 jump=%s，规则 %s 条，期望 ≥ %d 条）：请点下方「重新自检」定位。')
+					.format(rt.jump_ok == 1 ? _('正常') : _('缺失'), rt.rules, expectRules);
 			}
 			else {
-				kind = 'ok'; msg = _('运行中：%s 条非中国地址正在生效，命中后送 %s。')
+				kind = 'ok'; msg = _('运行中：%s 条直连段已装载，命中源地址访问非直连 IP 送 %s。')
 					.format(fmtNum(rt.kernel_entries), cfg.next_hop || '');
 			}
 
@@ -372,12 +386,16 @@ return view.extend({
 		var fe = document.getElementById('pl-fe');
 		var kc = document.getElementById('pl-kc');
 		var mp = document.getElementById('pl-mpk');
+		var mb = document.getElementById('pl-mbytes');
+		var fp = document.getElementById('pl-fpk');
 		var gp = document.getElementById('pl-gpk');
 		var rl = document.getElementById('pl-rules');
 
 		if (fe) fe.textContent = fmtNum(rt.file_entries);
 		if (kc) kc.textContent = fmtNum(rt.kernel_entries);
 		if (mp) mp.textContent = fmtNum(ctr.mark_packets);
+		if (mb) mb.textContent = ' ' + _('包 / %s').format(fmtBytes(ctr.mark_bytes));
+		if (fp) fp.textContent = _('（其中 ct mark 快路径 %s 包）').format(fmtNum(ctr.fast_packets));
 		if (gp) gp.textContent = fmtNum(ctr.guard_packets);
 		if (rl) rl.textContent = fmtNum(rt.rules);
 

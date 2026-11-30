@@ -80,24 +80,26 @@ const NFT  = /^\/usr\/share\/nftables\.d\/ruleset-post\/[A-Za-z0-9_.-]{1,80}\.nf
 
 // 配置项白名单。key = <uci section>.<option>
 const SPEC = {
-	'main.enabled':       { kind: 'bool',  label: '启用分流' },
-	'guard.enabled':      { kind: 'bool',  label: '循环兜底' },
-	'lan.src_addr':       { kind: 'addr',  label: '生效地址' },
-	'direct.dst':         { kind: 'addr',  label: '直连白名单' },
-	'dae.mac':            { kind: 'mac',   label: '旁路由 MAC' },
-	'dae.next_hop':       { kind: 'ip',    label: '旁路由地址' },
-	'dae.lan_dev':        { kind: 'if',    label: 'LAN 接口' },
-	'mark.value':         { kind: 'hex',   label: '打标值' },
-	'mark.keep_mask':     { kind: 'hex',   label: '保留掩码' },
-	'source.url':         { kind: 'url',   label: '列表地址' },
-	'source.min_entries': { kind: 'int',   label: '条目下限', min: 100,   max: 1000000 },
-	'source.max_drift':   { kind: 'int',   label: '漂移阈值', min: 1,     max: 100 },
-	'nft.set_src':        { kind: 'ident', label: '源集合名' },
-	'nft.set_dst':        { kind: 'ident', label: '目标集合名' },
-	'nft.include':        { kind: 'nft',   label: 'include 路径' },
-	'route.table_id':     { kind: 'int',   label: '路由表号', min: 1,     max: 252 },
-	'route.table_name':   { kind: 'rname', label: '路由表名' },
-	'route.pref':         { kind: 'int',   label: '规则优先级', min: 1,   max: 32765 }
+	'main.enabled':            { kind: 'bool',  label: '启用分流' },
+	'guard.enabled':           { kind: 'bool',  label: '循环兜底' },
+	'lan.src_addr':            { kind: 'addr',  label: '生效地址' },
+	'lan.bypass_dns_redirect': { kind: 'bool',  label: '绕过 DNS 劫持' },
+	'direct.dst':              { kind: 'addr',  label: '直连白名单' },
+	'dae.mac':                 { kind: 'mac',   label: '旁路由 MAC' },
+	'dae.next_hop':            { kind: 'ip',    label: '旁路由地址' },
+	'dae.lan_dev':             { kind: 'if',    label: 'LAN 接口' },
+	'mark.value':              { kind: 'hex',   label: '打标值' },
+	'mark.keep_mask':          { kind: 'hex',   label: '保留掩码' },
+	'source.url':              { kind: 'url',   label: '列表地址' },
+	'source.min_entries':      { kind: 'int',   label: '条目下限', min: 100,   max: 1000000 },
+	'source.max_drift':        { kind: 'int',   label: '漂移阈值', min: 1,     max: 100 },
+	'nft.set_src':             { kind: 'ident', label: '源集合名' },
+	'nft.set_dst':             { kind: 'ident', label: '直连集合名' },
+	'nft.include':             { kind: 'nft',   label: 'include 路径' },
+	'route.table_id':          { kind: 'int',   label: '路由表号', min: 1,     max: 252 },
+	'route.table_name':        { kind: 'rname', label: '路由表名' },
+	'route.pref':              { kind: 'int',   label: '规则优先级', min: 1,   max: 32765 },
+	'route.bypass_offload':    { kind: 'bool',  label: '跳过 flow offload' }
 };
 
 function v4(s) {

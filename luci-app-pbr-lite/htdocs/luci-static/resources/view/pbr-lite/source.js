@@ -28,8 +28,8 @@ return view.extend({
 		this.panel = pb.jobPanel();
 
 		var m = new form.Map('pbr-lite', _('规则源'),
-			_('分流用的是「中国 IPv4 列表的补集」。列表每天定时拉一次，') +
-			_('拉完会做条目下限、漂移、正反抽查三道校验，任何一道不过就保留旧数据。'));
+			_('分流使用的是「正向直连集合」（中国 IPv4 + 内网保留段 + 直连白名单），命中即直连，未命中则走旁路由。') +
+			_('列表每天定时拉一次，拉完会做条目下限、漂移、正反抽查三道校验，任何一道不过就保留旧数据。'));
 		this.map = m;
 
 		var s, o;
@@ -46,11 +46,11 @@ return view.extend({
 			return /^https?:\/\/[^\s"'`<>]+$/.test(value) ? true : '必须是 http(s):// 开头的地址';
 		};
 
-		o = s.option(form.Value, 'min_entries', _('补集条目下限'));
-		o.default = '5000';
+		o = s.option(form.Value, 'min_entries', _('直连集合条目下限'));
+		o.default = '2000';
 		o.rmempty = false;
 		o.datatype = 'range(100,1000000)';
-		o.description = _('算出来的补集少于这个条数就判失败（防止上游给了半截数据还照装）。');
+		o.description = _('合并后的直连集合少于这个条数就判失败（防止上游给了半截数据还照装）。');
 
 		o = s.option(form.Value, 'max_drift', _('漂移阈值（%）'));
 		o.default = '40';
@@ -78,7 +78,7 @@ return view.extend({
 
 		var actionCard = pb.card(_('立即操作'), [
 			E('p', { 'style': 'margin:0 0 .6em;font-size:92%;color:var(--pb-muted)' },
-				_('「只重建」用上一次缓存的 CN 列表重新算补集，适合改过白名单或想强制刷新规则时用，') +
+				_('「只重建」用上一次缓存的 CN 列表重新合并直连集合，适合改过白名单或想强制刷新规则时用，') +
 				_('不依赖上游能不能连上。')),
 			E('div', {}, [ btnUpdate, btnRebuild ])
 		]);

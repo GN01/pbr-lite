@@ -81,6 +81,11 @@ return view.extend(pb.settingsPage({
 		o.rmempty = false;
 		o.datatype = 'range(1,32765)';
 
+		o = s.option(form.Flag, 'bypass_offload', _('策略流跳过 flow offload'));
+		o.default = '1';
+		o.rmempty = false;
+		o.description = _('仅让已打标的策略路由连接跳过 fw4 flowtable 卸载，不影响国内直连与旁路由出站隧道满血吃 PPE/NSS 硬件加速。同 LAN 单臂拓扑建议开启（避免部分硬件加速版本缓存错误目的 MAC）；若旁路由使用独立网口/独立子网可关闭。');
+
 		// ---------------- nft 对象
 		s = m.section(form.NamedSection, 'nft', 'nft', _('nft 对象'));
 		s.description = _('集合名与 include 路径。改名后旧集合不会自动消失（fw4 reload 只复位链和规则，') +
@@ -94,8 +99,8 @@ return view.extend(pb.settingsPage({
 			return /^[a-zA-Z0-9_]{1,32}$/.test(value) ? true : _('只能字母数字下划线，≤32 字符');
 		};
 
-		o = s.option(form.Value, 'set_dst', _('目标集合名'));
-		o.default = 'pbrlite_notcn';
+		o = s.option(form.Value, 'set_dst', _('直连集合名'));
+		o.default = 'pbrlite_direct';
 		o.rmempty = false;
 		o.validate = function(section_id, value) {
 			return /^[a-zA-Z0-9_]{1,32}$/.test(value) ? true : _('只能字母数字下划线，≤32 字符');
