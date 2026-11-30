@@ -58,20 +58,41 @@ else
     _inc_exists=0; _inc_bytes=0; _inc_lines=0; _inc_head=''
 fi
 
-# 两条规则原文（打标 + 兜底 drop）。两个都引用 @$SET_DST，一网打尽。
-_ch=$(nft list chain inet fw4 mangle_prerouting 2>/dev/null)
-_rules=$(printf '%s\n' "$_ch" | grep -F "@${SET_DST}" 2>/dev/null)
+# 规则原文：mangle_prerouting 入口跳转 + 专用子链 + forward/dstnat_lan 中的 pbr-lite 规则
+_mch=$(nft list chain inet fw4 mangle_prerouting 2>/dev/null | grep -F "$PL_CHAIN" 2>/dev/null)
+_pch=$(nft list chain inet fw4 "$PL_CHAIN" 2>/dev/null)
+_fch=$(nft list chain inet fw4 forward 2>/dev/null | grep -F 'pbr-lite:' 2>/dev/null)
+_dch=$(nft list chain inet fw4 dstnat_lan 2>/dev/null | grep -F 'pbr-lite:' 2>/dev/null)
+_rules=''
+[ -n "$_mch" ] && _rules="# mangle_prerouting 入口
+$_mch"
+[ -n "$_pch" ] && _rules="${_rules:+$_rules
+
+}# 专用子链 $PL_CHAIN
+$_pch"
+[ -n "$_fch" ] && _rules="${_rules:+$_rules
+
+}# forward（跳过 offload）
+$_fch"
+[ -n "$_dch" ] && _rules="${_rules:+$_rules
+
+}# dstnat_lan（绕过 DNS 劫持）
+$_dch"
 
 # 日志：pbr-lite 自己的 + fw4 的报错，两边都要看
 _log=$(logread 2>/dev/null | grep -iE 'pbr-lite|fw4|nft' | tail -n "$LOG_LINES")
+
+pl_detect_offload
+_sr=$(cat "/proc/sys/net/ipv4/conf/${LAN_DEV:-br-lan}/send_redirects" 2>/dev/null || echo '?')
 
 _env="主机      ${_host}
 系统      ${_model:-?}
 内核      ${_kern:-?}
 运行时长  ${_up:-?} 秒
 nft       $(nft --version 2>/dev/null | head -1)
-设置      源集合 @${SET_SRC}  目标集合 @${SET_DST}  路由表 ${TABLE_ID}(${TABLE_NAME})  优先级 ${PREF}
-下一步    ${NEXT_HOP} via ${LAN_DEV}  打标 ${MARK_VALUE}/${MATCH_VALUE}"
+加速引擎  ${PL_OFFLOAD_DETAIL:-未开启}  (策略流跳过offload=${BYPASS_OFFLOAD:-1}  绕过DNS劫持=${BYPASS_DNS:-0}  send_redirects=${_sr})
+设置      源集合 @${SET_SRC}  直连集合 @${SET_DST}  路由表 ${TABLE_ID}(${TABLE_NAME})  优先级 ${PREF}
+下一跳    ${NEXT_HOP} via ${LAN_DEV}  打标 ${MARK_VALUE}/${MATCH_MASK}"
 
 # ---------------------------------------------------------------- 诊断包
 if [ "$BUNDLE" = '1' ]; then

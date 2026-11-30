@@ -15,6 +15,10 @@ config pbrlite 'main'
 # 没列在这里的机器完全不受影响（不会被送进旁路由）。
 config lan 'lan'
 	list src_addr '192.168.0.2'
+	# 绕过路由器防火墙的 DNS 强制劫持（dstnat_lan 中的 53 端口 redirect）。
+	# 开启后，上述分流设备查询公网 DNS（如 8.8.8.8:53）时不再被主路由截回本地 dnsmasq，
+	# 可直接命中策略路由交由旁路由（如 dae）透明拦截并分流解析，避免电信 DNS 污染。
+	option bypass_dns_redirect '0'
 
 # ---------------------------------------------------------------- 旁路由
 config dae 'dae'
@@ -37,8 +41,8 @@ config mark 'mark'
 # ---------------------------------------------------------------- 列表来源
 config source 'source'
 	option url 'https://ispip.clang.cn/all_cn.txt'
-	# 补集条目下限：低于这个数判为上游异常，放弃更新
-	option min_entries '5000'
+	# 直连集合条目下限（CN + 保留段 + 白名单，正常约 4000~9000 条）：低于此数判为上游异常
+	option min_entries '2000'
 	# 条目漂移容忍度（百分比）：超过就要求 --force
 	option max_drift '40'
 
@@ -53,7 +57,7 @@ config direct 'direct'
 # 一般不用改。改集合名会让旧集合残留在内核里，需要手工 nft delete set。
 config nft 'nft'
 	option set_src 'pbrlite_src'
-	option set_dst 'pbrlite_notcn'
+	option set_dst 'pbrlite_direct'
 	option include '/usr/share/nftables.d/ruleset-post/30-pbr-lite.nft'
 
 # ---------------------------------------------------------------- 路由层
@@ -61,6 +65,11 @@ config route 'route'
 	option table_id '250'
 	option table_name 'pbrlite'
 	option pref '28000'
+	# 跳过 flow offload：仅让已打标的策略路由流跳过 fw4 flowtable 卸载，
+	# 不影响国内直连与旁路由出站隧道吃满 PPE/NSS 硬件加速。
+	# 同 LAN 单臂拓扑下强烈建议开启（避免 HFO/PPE/NSS 缓存错误 MAC）；
+	# 若旁路由接独立物理口/独立子网可关闭以尝试全链路硬件卸载。
+	option bypass_offload '1'
 
 # ---------------------------------------------------------------- 兜底
 # 关掉后：旁路由挂掉时，本该被代理的包会在路由器与旁路由之间来回转发到 TTL 耗尽。

@@ -1,0 +1,37 @@
+#!/bin/sh
+# /etc/uci-defaults/95-pbr-lite-v2-migrate
+#
+# 从 v1（补集 ~1.1 万条，set_dst=pbrlite_notcn，min_entries=5000）升级到
+# v2（正向直连集合 ~4400 条，set_dst=pbrlite_direct，min_entries=2000）时做平滑迁移：
+#   1. 若 source.min_entries 仍为旧默认值 5000，调整为 2000（避免 all_cn.txt ~4350 条被误拒）
+#   2. 若 nft.set_dst 仍为旧默认值 pbrlite_notcn，调整为 pbrlite_direct
+#   3. 补齐新选项默认值（route.bypass_offload=1, lan.bypass_dns_redirect=0）
+# 仅在首次升级且尚未生成 direct-set.txt 时执行一次，不覆盖用户自定义值。
+
+[ -f /etc/config/pbr-lite ] || exit 0
+[ -f /usr/share/pbr-lite/direct-set.txt ] && exit 0
+
+changed=0
+
+if [ "$(uci -q get pbr-lite.source.min_entries)" = '5000' ]; then
+    uci set pbr-lite.source.min_entries='2000'
+    changed=1
+fi
+
+if [ "$(uci -q get pbr-lite.nft.set_dst)" = 'pbrlite_notcn' ]; then
+    uci set pbr-lite.nft.set_dst='pbrlite_direct'
+    changed=1
+fi
+
+if [ -z "$(uci -q get pbr-lite.route.bypass_offload)" ]; then
+    uci set pbr-lite.route.bypass_offload='1'
+    changed=1
+fi
+
+if [ -z "$(uci -q get pbr-lite.lan.bypass_dns_redirect)" ]; then
+    uci set pbr-lite.lan.bypass_dns_redirect='0'
+    changed=1
+fi
+
+[ "$changed" = '1' ] && uci commit pbr-lite
+exit 0

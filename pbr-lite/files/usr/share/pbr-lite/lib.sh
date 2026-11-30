@@ -1,11 +1,11 @@
 #!/bin/sh
-# lib.sh -- pbr-lite 公共函数（被 update / verify / lookup 引用）
+# lib.sh -- pbr-lite 公共函数（被 update / verify / lookup / status 引用）
 #
 # 设计约束：这个文件里不允许出现任何「处理大列表」的循环。
-# 1.1 万条 CIDR 的遍历只发生在 awk 里（见 gen-not-cn.awk）。
+# 数千条 CIDR 的合并与遍历只发生在 awk 里（见 gen-direct.awk）。
 
 PL_TAG='pbr-lite'
-PL_VERSION='1.0.0'
+PL_VERSION='2.0.0'
 PL_UCI='pbr-lite'
 
 PL_CONFDIR='/usr/share/pbr-lite'
@@ -15,14 +15,14 @@ PL_INCLUDE='/usr/share/nftables.d/ruleset-post/30-pbr-lite.nft'
 PL_BAKDIR='/usr/share/pbr-lite/backup'
 PL_STATE='/usr/share/pbr-lite/state.json'
 PL_HISTORY='/usr/share/pbr-lite/history.tsv'
-PL_NOTCN='/usr/share/pbr-lite/not-cn.txt'
+PL_DIRECT_SET='/usr/share/pbr-lite/direct-set.txt'
 # 上一次下载的原始 CN 列表。--no-fetch 时用它替代下载：
 # 改个源地址 / 白名单时 CN 列表根本没变，不该被上游的一次 5xx 拖成失败。
-# （顺带也省 0.3s 下载；真正的耗时在算补集，不是它。）
 PL_CNCACHE='/usr/share/pbr-lite/cn.txt'
 PL_RUNDIR='/var/run/pbr-lite'
 PL_EXCLUDE='/usr/share/pbr-lite/exclude.txt'
-PL_AWK='/usr/share/pbr-lite/gen-not-cn.awk'
+PL_AWK='/usr/share/pbr-lite/gen-direct.awk'
+PL_CHAIN='pbrlite_prerouting'
 
 # PL_QUIET=1 时只写 syslog，不往 stdout 吐（--json 模式用）
 PL_QUIET=${PL_QUIET:-0}
@@ -186,6 +186,66 @@ is_ipv4() {
 pl_now()     { date +%s; }
 pl_now_iso() { date '+%Y-%m-%dT%H:%M:%S%z'; }
 pl_human()   { date '+%Y-%m-%d %H:%M:%S'; }
+
+# ---------------------------------------------------------------- 硬件加速探测
+# 跨平台探测真实数据面卸载引擎：
+#   - firewall4 UCI (flow_offloading / flow_offloading_hw)
+#   - Airoha AN7581 PPE (/sys/devices/platform/*.ethernet/an7581-bsp-ppe*/status)
+#   - Qualcomm IPQ8072A/IPQ6000 NSS / ECM / SFE (/sys/kernel/debug/ecm, /sys/module/ecm, shortcut_fe)
+#   - MediaTek HWNAT (/sys/kernel/debug/hnat, mtkhnat)
+# 设置全局变量：PL_OFFLOAD (""|"sw"|"hw"), PL_OFFLOAD_DETAIL (人类可读描述)
+pl_detect_offload() {
+    PL_OFFLOAD=''
+    PL_OFFLOAD_DETAIL=''
+    _fo_sw=$(uci -q get 'firewall.@defaults[0].flow_offloading' 2>/dev/null)
+    _fo_hw=$(uci -q get 'firewall.@defaults[0].flow_offloading_hw' 2>/dev/null)
+    _engines=''
+
+    # 1. Airoha AN7581 BSP PPE
+    for _ps in /sys/devices/platform/*.ethernet/an7581-bsp-ppe*/status; do
+        [ -r "$_ps" ] || continue
+        _st=$(cat "$_ps" 2>/dev/null)
+        if printf '%s' "$_st" | grep -q 'initialized=1'; then
+            _bd=$(printf '%s' "$_st" | sed -n 's/.*bound=\([0-9]*\).*/\1/p' | head -1)
+            _engines="${_engines:+$_engines, }AN7581 PPE${_bd:+ (bound=$_bd)}"
+            PL_OFFLOAD='hw'
+        fi
+        break
+    done
+
+    # 2. Qualcomm QCA NSS / ECM / PPE
+    if [ -d /sys/kernel/debug/ecm ] || [ -d /sys/module/ecm ]; then
+        if [ -d /sys/module/qca_nss_ppe ] || [ -d /sys/module/qca_nss_drv ]; then
+            _engines="${_engines:+$_engines, }QCA NSS/ECM"
+        else
+            _engines="${_engines:+$_engines, }QCA ECM"
+        fi
+        PL_OFFLOAD='hw'
+    fi
+
+    # 3. MediaTek HWNAT / PPE
+    if [ -d /sys/kernel/debug/hnat ] || [ -d /sys/module/mtkhnat ]; then
+        _engines="${_engines:+$_engines, }MTK HWNAT"
+        PL_OFFLOAD='hw'
+    fi
+
+    # 4. QCA SFE (Shortcut-FE, 软件快路径)
+    if [ -d /sys/module/shortcut_fe ] || [ -d /sys/module/fast_classifier ]; then
+        _engines="${_engines:+$_engines, }SFE"
+        [ -n "$PL_OFFLOAD" ] || PL_OFFLOAD='sw'
+    fi
+
+    # 5. fw4 flow_offloading 兜底
+    if [ "$_fo_hw" = '1' ]; then
+        PL_OFFLOAD='hw'
+        [ -n "$_engines" ] || _engines='fw4 HFO'
+    elif [ "$_fo_sw" = '1' ]; then
+        [ -n "$PL_OFFLOAD" ] || PL_OFFLOAD='sw'
+        [ -n "$_engines" ] || _engines='fw4 SFO'
+    fi
+
+    PL_OFFLOAD_DETAIL="$_engines"
+}
 
 # 从导出配置里取变量，未定义时给默认值（配合 set -u 用）
 pl_get() {  # $1=变量名 $2=默认值

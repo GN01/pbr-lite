@@ -1,16 +1,20 @@
 #!/bin/sh
-# pbr-lite-update -- 刷新「非中国公网地址集合」并重建 fw4 include
+# pbr-lite-update -- 刷新「直连地址集合（CN + 保留段 + 白名单）」并重建 fw4 include
 #
 # 这是 pbr-lite 的数据面唯一入口。它不做策略决策，只负责：
 #   1. 下载中国 IPv4 列表
-#   2. 算补集（0.0.0.0/0 减去中国、减去内网保留段、减去直连白名单）
-#   3. 生成 /usr/share/nftables.d/ruleset-post/30-pbr-lite.nft
+#   2. 合并直连集合（中国 IPv4 + 14 个内网保留段 + 直连白名单，去重/合并重叠区间）
+#   3. 生成 /usr/share/nftables.d/ruleset-post/30-pbr-lite.nft（专用子链 + ct mark 缓存）
 #   4. 预检 -> 备份 -> 换文件 -> fw4 reload -> 精确校验 -> 失败回滚
-#   5. 写 state.json / history.tsv / not-cn.txt
+#   5. 写 state.json / history.tsv / direct-set.txt
 #
-# 与 pbr 的根本区别：pbr 的 restart 是「先 stop 删掉 nft 文件再 reload，再花几十秒
-# 重建」，中间有一段完全没有打标规则；这里是「先算好新文件、nft 预检通过，再一次性
-# 换掉」，fw4 只 reload 一次，运行中的规则集在那一刻整体切换，没有空窗。
+# 与 v1（算 0.0.0.0/0 补集 ~1.1 万条）的区别：
+#   v2 直接用正向直连集合（~4400 条）+ 专用子链（命中直连 return，未命中打标）+
+#   ct mark 首包缓存：
+#   - 更新耗时从 ~9s 压到 1~2s，集合规模缩小 60%；
+#   - 非分流设备与 WAN 入向流量 O(1) 跳过，不碰大集合；
+#   - 已建代理连接后续包走 ct mark 快路径，省去每包查 CIDR 区间树的 CPU 开销；
+#   - 可选跳过策略流 flow offload（保住直连与旁路由 WAN 出口满血硬件加速，避免同 LAN MAC 缓存坑）。
 #
 # 用法：
 #   pbr-lite-update                正常更新（内容没变不 reload）
@@ -34,7 +38,7 @@ PL_ERRMSG=''
 T0=$(pl_now)
 
 usage() {
-    sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'
     exit 0
 }
 
@@ -69,9 +73,10 @@ trap '_on_exit' EXIT INT TERM
 [ -f "$PL_CONF" ] || pl_die "$PL_CONF 不存在"
 . "$PL_CONF"
 INCLUDE="${INCLUDE:-$PL_INCLUDE}"
+BYPASS_DNS="${BYPASS_DNS:-0}"
+BYPASS_OFFLOAD="${BYPASS_OFFLOAD:-1}"
 
 # ---------------------------------------------------------------- 基础设施
-# history 与 state 的写入必须在使用之前定义
 _hist() {  # $1=ts $2=result $3=changed $4=entries
     mkdir -p "$(dirname "$PL_HISTORY")" 2>/dev/null
     printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-0}" >> "$PL_HISTORY"
@@ -86,17 +91,14 @@ _rollback_latest() {
         cp -f "$_b" "$INCLUDE"
         fw4 -q reload 2>/dev/null
         pl_log "已回滚到 $(basename "$_b") 并重新 reload"
-        _sync_notcn
+        _sync_direct_set
         _hist "$(pl_now)" "rolled_back" 1 "${m:-0}"
     else
         pl_log "没有备份可回滚！请手工检查 $INCLUDE"
     fi
 }
 
-# 把 include 里 SET_DST 的元素块抽回成纯 CIDR 列表。
-# not-cn.txt 是 lookup-ip / verify 用的「数据面镜像」，必须以 include 为唯一真相：
-# 回滚只换了 include，如果不重抽，not-cn.txt 会停在上一版 —— 数据面是对的，
-# 查询结论却是错的（本项目实测踩到：回滚后 8.8.8.8 被报成 cn_unknown）。
+# 把 include 里 SET_DST 的元素块抽回成纯 CIDR 列表（数据面镜像）。
 _extract_elems() {
     sed -n "/^add element inet fw4 ${SET_DST} {/,/^}/p" "$1" 2>/dev/null \
         | sed '1d;$d' \
@@ -105,15 +107,15 @@ _extract_elems() {
         | sed '/^$/d'
 }
 
-_sync_notcn() {
+_sync_direct_set() {
     [ -f "$INCLUDE" ] || return 0
-    _extract_elems "$INCLUDE" > "${PL_NOTCN}.tmp" 2>/dev/null || return 1
-    if [ ! -s "${PL_NOTCN}.tmp" ]; then
-        rm -f "${PL_NOTCN}.tmp"
-        pl_log "警告：从 include 抽元素为空，$PL_NOTCN 未更新"
+    _extract_elems "$INCLUDE" > "${PL_DIRECT_SET}.tmp" 2>/dev/null || return 1
+    if [ ! -s "${PL_DIRECT_SET}.tmp" ]; then
+        rm -f "${PL_DIRECT_SET}.tmp"
+        pl_log "警告：从 include 抽元素为空，$PL_DIRECT_SET 未更新"
         return 1
     fi
-    mv -f "${PL_NOTCN}.tmp" "$PL_NOTCN" || return 1
+    mv -f "${PL_DIRECT_SET}.tmp" "$PL_DIRECT_SET" || return 1
     return 0
 }
 
@@ -131,7 +133,7 @@ _write_state() {  # $1=result $2=changed $3=message $4=dst_entries $5=kernel $6=
     fi
     {
         printf '{\n'
-        printf '  "schema": 1,\n'
+        printf '  "schema": 2,\n'
         printf '  "generator": "pbr-lite-update %s",\n' "$PL_VERSION"
         printf '  "generated_at": %s,\n' "$(pl_now)"
         printf '  "generated_at_iso": "%s",\n' "$(pl_now_iso)"
@@ -179,8 +181,7 @@ do_rollback() {
     fi
     m=$(_extract_elems "$INCLUDE" | wc -l | tr -d ' ')
     m=${m:-0}
-    # 回滚只换了 include，镜像 not-cn.txt 必须跟着重抽，否则查询结论会停在上一版
-    _sync_notcn
+    _sync_direct_set
     _hist "$(pl_now)" "rolled_back" 1 "$m"
     _write_state "rolled_back" 1 "手工回滚到 $(basename "$src")" "$m" 0 0
     pl_log "已回滚到 $(basename "$src")（$m 条）"
@@ -190,7 +191,7 @@ do_rollback() {
 [ -n "$ROLLBACK" ] && do_rollback
 
 # ---------------------------------------------------------------- 配置自检
-pl_log "pbr-lite $PL_VERSION 开始（enabled=$ENABLED guard=$GUARD）"
+pl_log "pbr-lite $PL_VERSION 开始（enabled=$ENABLED guard=$GUARD bypass_offload=$BYPASS_OFFLOAD bypass_dns=$BYPASS_DNS）"
 [ "$ENABLED" = '1' ] || pl_log "注意: 分流已关闭，本次只刷新集合、不下发规则"
 
 [ -n "${SRC_ADDRS:-}" ] || pl_die "lan.src_addr 为空（没有设备会被分流）"
@@ -207,7 +208,7 @@ done
 [ -n "${DAE_MAC:-}" ] || pl_die "dae.mac 为空（循环兜底会失效）"
 echo "$DAE_MAC" | grep -qiE '^([0-9a-f]{2}:){5}[0-9a-f]{2}$' || pl_die "dae.mac 格式不对：$DAE_MAC"
 
-for _v in MARK_VALUE MARK_MASK; do
+for _v in MARK_VALUE MARK_MASK MATCH_MASK; do
     eval "_h=\$$_v"
     [ "$(hex2dec "$_h")" = 'ERR' ] && pl_die "$_v 不是合法十六进制：$_h"
 done
@@ -220,7 +221,7 @@ for _s in SET_SRC SET_DST; do
 done
 
 [ -s "$PL_EXCLUDE" ] || pl_die "排除段文件 $PL_EXCLUDE 缺失或为空（这是安全边界，不能继续）"
-[ -f "$SHARE_DIR/gen-not-cn.awk" ] || pl_die "gen-not-cn.awk 不存在"
+[ -f "$PL_AWK" ] || pl_die "$PL_AWK 不存在"
 command -v curl >/dev/null 2>&1 || pl_die "curl 未安装（opkg install curl ca-bundle）"
 command -v nft  >/dev/null 2>&1 || pl_die "nft 未安装"
 mkdir -p "$(dirname "$INCLUDE")" || pl_die "无法创建 $(dirname "$INCLUDE")"
@@ -228,8 +229,6 @@ mkdir -p "$(dirname "$INCLUDE")" || pl_die "无法创建 $(dirname "$INCLUDE")"
 TMP=$(mktemp -d /tmp/pbr-lite.XXXXXX) || pl_die "mktemp 失败"
 
 # ---------------------------------------------------------------- 1. 取 CN 列表
-# --no-fetch：改源地址列表 / 直连白名单 / mark 时，CN 列表根本没变，
-# 没必要再花 10 秒下载一遍（也避免上游临时抽风把一次普通编辑变成失败）。
 _use_cache=0
 if [ "$NOFETCH" = '1' ]; then
     if [ -s "$PL_CNCACHE" ]; then
@@ -256,107 +255,112 @@ bad=$(grep -vcE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+$' "$TMP/cn.txt" 2>/dev/n
 pl_log "CN 列表 $n 行（非法 ${bad:-0} 行会被跳过）"
 SRC_SHA=$(sha256sum "$TMP/cn.txt" | awk '{print $1}')
 
-# ---------------------------------------------------------------- 2. 算补集
+# ---------------------------------------------------------------- 2. 合并直连集合
+# 正向直连集合 = CN 列表 + 14 个内网保留段 + 用户直连白名单，经单趟区间合并消除重叠。
 awk -v pass=1 -v excludefile="$PL_EXCLUDE" -v directfile="$PL_DIRECT" \
-    -f "$SHARE_DIR/gen-not-cn.awk" "$TMP/cn.txt" \
+    -f "$PL_AWK" "$TMP/cn.txt" \
     | sort \
-    | awk -v pass=2 -f "$SHARE_DIR/gen-not-cn.awk" > "$TMP/new" \
-    || { _hist "$(pl_now)" "failed" 0 0; pl_die "生成补集失败"; }
-[ -s "$TMP/new" ] || { _hist "$(pl_now)" "failed" 0 0; pl_die "补集为空"; }
+    | awk -v pass=2 -f "$PL_AWK" > "$TMP/new" \
+    || { _hist "$(pl_now)" "failed" 0 0; pl_die "合并直连集合失败"; }
+[ -s "$TMP/new" ] || { _hist "$(pl_now)" "failed" 0 0; pl_die "直连集合为空"; }
 
 m=$(wc -l < "$TMP/new" | tr -d ' ')
-[ "$m" -ge "${MIN_ENTRIES:-5000}" ] \
-    || { _hist "$(pl_now)" "failed" 0 0; pl_die "补集只有 $m 条（下限 ${MIN_ENTRIES:-5000}），明显不对"; }
-pl_log "补集 $m 条"
+if [ "$m" -lt "${MIN_ENTRIES:-2000}" ]; then
+    _hist "$(pl_now)" "failed" 0 0
+    if [ "${MIN_ENTRIES:-2000}" -ge 5000 ]; then
+        pl_die "直连集合只有 $m 条（下限 ${MIN_ENTRIES}；v2 正向直连集合正常约 4000~9000 条，若从 v1 升级请将 source.min_entries 设为 2000）"
+    fi
+    pl_die "直连集合只有 $m 条（下限 ${MIN_ENTRIES:-2000}），疑似上游截断"
+fi
+pl_log "直连集合 $m 条（CN + 内网保留段 + 直连白名单，已去重叠）"
 
-# 条目数漂移：上游被截断时补集会暴涨，这比「看集合大小」可靠得多
-if [ -f "$PL_NOTCN" ] && [ "$FORCE" = '0' ]; then
-    old_m=$(wc -l < "$PL_NOTCN" | tr -d ' ')
+# 条目数漂移：与上一次直连集合比对
+if [ -f "$PL_DIRECT_SET" ] && [ "$FORCE" = '0' ]; then
+    old_m=$(wc -l < "$PL_DIRECT_SET" | tr -d ' ')
     if [ "${old_m:-0}" -gt 0 ]; then
         drift=$(awk -v a="$old_m" -v b="$m" 'BEGIN { d = (b - a) / a * 100; if (d < 0) d = -d; printf "%.0f", d }')
         if [ "$drift" -gt "${MAX_DRIFT:-40}" ]; then
             _hist "$(pl_now)" "failed" 0 0
-            pl_die "补集条目 $old_m -> $m（漂移 ${drift}% > ${MAX_DRIFT}%），疑似上游异常；确认无误请加 --force"
+            pl_die "直连集合条目 $old_m -> $m（漂移 ${drift}% > ${MAX_DRIFT}%），疑似上游异常；确认无误请加 --force"
         fi
-        [ "$drift" -gt 10 ] && pl_log "注意：补集条目 $old_m -> $m（漂移 ${drift}%）"
+        [ "$drift" -gt 10 ] && pl_log "注意：直连集合条目 $old_m -> $m（漂移 ${drift}%）"
     fi
 fi
 
 # ---------------------------------------------------------------- 3. 成员抽查
-# 一次 awk 扫描判完 6 个地址。原来是每个地址调一次 in_cidr_file，
-# 每次都要把 1.1 万行重读重解析一遍：实测 5s，占整个更新的近一半（10.7s 里）。
-_pos=''
-for _ip in 8.8.8.8 1.1.1.1 104.16.0.1; do
-    # 这段要是被用户加进了直连白名单，或者本身就是保留段，那它本来就不该在集合里
-    if in_cidr_file "$_ip" "$PL_DIRECT" 2>/dev/null || in_cidr_file "$_ip" "$PL_EXCLUDE" 2>/dev/null; then
-        pl_log "抽查跳过 $_ip（已被直连白名单或保留段覆盖）"
-        continue
-    fi
-    _pos="$_pos $_ip"
-done
-_neg='223.5.5.5 114.114.114.114 36.110.228.204'
-in_cidr_multi "$TMP/new" $_pos $_neg > "$TMP/chk" \
-    || { _hist "$(pl_now)" "failed" 0 0; pl_die "成员抽查执行失败"; }
-_np=0; _nn=0; _bad=''
-while read -r _ip _f; do
-    [ -n "$_ip" ] || continue
-    case " $_neg " in
-        *" $_ip "*)
-            _nn=$((_nn + 1))
-            [ "$_f" = '1' ] && _bad="$_ip 是 CN 地址却被收进集合"
-            ;;
-        *)
-            _np=$((_np + 1))
-            [ "$_f" = '1' ] || _bad="$_ip 应该在集合里却不在"
-            ;;
-    esac
-done < "$TMP/chk"
-[ -z "$_bad" ] || { _hist "$(pl_now)" "failed" 0 0; pl_die "抽查失败：$_bad"; }
-pl_log "成员抽查通过（${_np} 正 ${_nn} 反）"
-
-# 到这里 CN 列表已经过格式、条目下限、漂移、正反抽查四道关，可以放心当缓存。
-# 放在这里而不是收尾处：后面还有「内容无变化 → exit 0」的提前退出路径，
-# 放收尾会漏掉那种情况（首次下载正好无变化时缓存永远建不起来）。
-# 也刻意不放在下载后立刻写：那时还没验，上游截断的烂数据会被缓存固化，
-# 之后 --no-fetch 每次都用它，用户得自己想到去跑一次完整的才解得开。
-[ "$_use_cache" = '1' ] || cp -f "$TMP/cn.txt" "$PL_CNCACHE" 2>/dev/null || pl_log "警告：写 $PL_CNCACHE 失败"
-
+# 一次 awk 扫描判完所有样本：
+#   - _must_in  （CN 地址 + 内网保留段 + 用户直连白名单）必须全部命中（直连）
+#   - _must_out （境外地址，跳过已被白名单/保留段覆盖的）必须全部未命中（走旁路由）
+_must_in='223.5.5.5 114.114.114.114 36.110.228.204 192.168.0.1 10.0.0.1'
 dcount=0
 if [ -n "${DIRECT_DST:-}" ]; then
     for _d in $DIRECT_DST; do
         dcount=$((dcount + 1))
-        _net="${_d%%/*}"
-        if in_cidr_file "$_net" "$TMP/new"; then
-            _hist "$(pl_now)" "failed" 0 0
-            pl_die "直连白名单 $_d 仍在补集里（gen-not-cn.awk 没读到 directfile？）"
-        fi
+        _must_in="$_must_in ${_d%%/*}"
     done
-    pl_log "直连白名单 $dcount 条，均已从补集中扣除"
 fi
 
+_must_out=''
+for _ip in 8.8.8.8 1.1.1.1 104.16.0.1; do
+    if in_cidr_file "$_ip" "$PL_DIRECT" 2>/dev/null || in_cidr_file "$_ip" "$PL_EXCLUDE" 2>/dev/null; then
+        pl_log "抽查跳过 $_ip（已被直连白名单或保留段覆盖）"
+        continue
+    fi
+    _must_out="$_must_out $_ip"
+done
+
+in_cidr_multi "$TMP/new" $_must_in $_must_out > "$TMP/chk" \
+    || { _hist "$(pl_now)" "failed" 0 0; pl_die "成员抽查执行失败"; }
+_ni=0; _no=0; _bad=''
+while read -r _ip _f; do
+    [ -n "$_ip" ] || continue
+    case " $_must_out " in
+        *" $_ip "*)
+            _no=$((_no + 1))
+            [ "$_f" = '1' ] && _bad="$_ip 是境外地址却被收进直连集合"
+            ;;
+        *)
+            _ni=$((_ni + 1))
+            [ "$_f" = '1' ] || _bad="$_ip 应该在直连集合里却缺失（CN/保留段/白名单异常）"
+            ;;
+    esac
+done < "$TMP/chk"
+[ -z "$_bad" ] || { _hist "$(pl_now)" "failed" 0 0; pl_die "抽查失败：$_bad"; }
+pl_log "成员抽查通过（${_ni} 直连 ${_no} 境外，含白名单 ${dcount} 条）"
+
+# 校验全过再落 CN 缓存
+[ "$_use_cache" = '1' ] || cp -f "$TMP/cn.txt" "$PL_CNCACHE" 2>/dev/null || pl_log "警告：写 $PL_CNCACHE 失败"
+
 # ---------------------------------------------------------------- 4. 生成 include
+_has_dstnat_lan=0
+if [ "$BYPASS_DNS" = '1' ]; then
+    if nft list chain inet fw4 dstnat_lan >/dev/null 2>&1; then
+        _has_dstnat_lan=1
+    else
+        pl_log "注意：未找到 inet fw4 dstnat_lan 链，跳过 DNS 劫持绕过规则"
+    fi
+fi
+
 gen_include() {
     _out="$1"
     {
         echo '# pbr-lite -- 由 pbr-lite-update 自动生成，勿手工编辑'
         echo "# 生成器: pbr-lite-update $PL_VERSION"
         echo "# CN 源: $SRC_URL"
-        echo "# 源条目: $n   补集条目: $m   直连白名单: $dcount"
+        echo "# 源条目: $n   直连集合条目: $m   直连白名单: $dcount"
         echo "# 源 sha256: $SRC_SHA"
         echo "# 源地址: $SRC_ADDRS"
-        echo "# 启用: $ENABLED   兜底: $GUARD"
+        echo "# 启用: $ENABLED   兜底: $GUARD   跳过offload: $BYPASS_OFFLOAD   绕过DNS劫持: $BYPASS_DNS"
         echo '# 注意: 本文件刻意不含时间戳 —— 内容完全由输入决定，输入不变则文件不变，'
         echo '#       cmp 才能判断「有没有变化」，避免每天无谓地 reload 一次。'
         echo '#'
-        echo '# 装载: 本文件位于 ruleset-post，追加在 fw4 规则集末尾，故用全限定 add ... inet fw4'
-        echo '#'
-        echo '# 为什么是 add set + flush set + add element 三段，而不是 add set { elements = ... }：'
-        echo '#   fw4 重载只执行 flush table（复位链和规则），nft 的 flush table 不会清 set 对象，'
-        echo '#   已存在的集合原样保留；而 add set 对已存在的集合是幂等的 —— 整个 elements 块被'
-        echo '#   静默跳过，新列表根本装不进去（表现为「文件更新了、内核还是旧数据」，零报错）。'
-        echo '#   必须显式 flush set 清掉旧元素再重新 add element。'
-        echo '#   nft -f 是单事务，flush 与 add 之间不会被外部看到，没有「集合为空→不打标→漏 IP」的窗口。'
+        echo '# 架构（v2 正向直连 + ct mark 快路径）：'
+        echo '#   1. 集合仅存「直连地址」（CN + 14 个内网保留段 + 直连白名单），约 4400 条；'
+        echo '#   2. 专用子链先按 iifname / @src O(1) 过滤，再走 ct mark 快路径恢复已打标流，'
+        echo '#      仅新连接首包查询大集合（命中直连 return，未命中打标并写 ct mark）。'
+        echo '#   3. 使用 add set + flush set + add element 三段式，避免 fw4 reload 不清 set 的陷阱。'
         echo
+
         echo "add set inet fw4 $SET_SRC { type ipv4_addr; flags interval; }"
         echo "flush set inet fw4 $SET_SRC"
         printf 'add element inet fw4 %s {' "$SET_SRC"
@@ -367,6 +371,7 @@ gen_include() {
         done
         printf ' }\n'
         echo
+
         echo "add set inet fw4 $SET_DST { type ipv4_addr; flags interval; }"
         echo "flush set inet fw4 $SET_DST"
         echo "add element inet fw4 $SET_DST {"
@@ -384,28 +389,68 @@ gen_include() {
         echo '}'
         echo
 
+        echo "add chain inet fw4 $PL_CHAIN"
+        echo "flush chain inet fw4 $PL_CHAIN"
+        echo
+
         if [ "$ENABLED" != '1' ]; then
-            echo '# 分流已关闭：只保留集合声明（下次开启无需重算），不下发任何规则'
+            echo '# 分流已关闭：只保留集合与空子链（下次开启无需重算），不下发任何规则'
             return 0
         fi
+
+        echo "# 1. 非分流源设备 O(1) 跳过（直连设备、旁路由自身出站均不碰大集合）"
+        echo "add rule inet fw4 $PL_CHAIN ip saddr != @$SET_SRC return"
+
         if [ "$GUARD" = '1' ]; then
-            echo '# 循环兜底：源 MAC 是旁路由网卡、源/目的又都命中分流条件 -> 说明旁路由把'
-            echo '# 本该自己终结的包原样转回来了。再打标会在路由器与旁路由之间弹到 TTL 耗尽，直接丢。'
-            echo '# 正常运行时旁路由在本地终结连接，这条零命中；换网卡后要改 dae.mac 并重跑。'
-            echo "add rule inet fw4 mangle_prerouting ether saddr $DAE_MAC ip saddr @$SET_SRC ip daddr @$SET_DST counter drop"
-            echo
+            echo "# 2a. 快路径循环兜底：已打标连接若被旁路由原样转回，直接丢弃"
+            echo "add rule inet fw4 $PL_CHAIN ether saddr $DAE_MAC ct mark & $MATCH_MASK == $MARK_VALUE counter drop"
         fi
-        echo "# 打标：源在 $SET_SRC 且目的不在中国 -> 打上 $MARK_VALUE，由 ip rule $PREF 送进表 $TABLE_ID"
-        echo "add rule inet fw4 mangle_prerouting ip saddr @$SET_SRC ip daddr @$SET_DST counter meta mark set (meta mark & $MARK_MASK) | $MARK_VALUE"
+
+        echo "# 2b. ct mark 快路径：已建代理连接的后续包免查大集合，直接恢复 fwmark"
+        echo "add rule inet fw4 $PL_CHAIN ct mark & $MATCH_MASK == $MARK_VALUE counter meta mark set (meta mark & $MARK_MASK) | $MARK_VALUE return"
+
+        echo "# 3. 命中直连集合（CN + 内网保留段 + 直连白名单）直接返回，走主表直连"
+        echo "add rule inet fw4 $PL_CHAIN ip daddr @$SET_DST return"
+
+        if [ "$GUARD" = '1' ]; then
+            echo "# 4. 首包循环兜底：源 MAC 为旁路由且目的非直连，说明旁路由未终结并弹回"
+            echo "add rule inet fw4 $PL_CHAIN ether saddr $DAE_MAC counter drop"
+        fi
+
+        echo "# 5. 首包命中境外公网：打 fwmark 并写入 ct mark，由 ip rule $PREF 送进表 $TABLE_ID"
+        echo "add rule inet fw4 $PL_CHAIN counter meta mark set (meta mark & $MARK_MASK) | $MARK_VALUE ct mark set (ct mark & $MARK_MASK) | $MARK_VALUE"
+        echo
+
+        echo "# 挂载到 mangle_prerouting：仅处理来自 $LAN_DEV 的 IPv4 入向流量"
+        echo "# 注意：table inet 下必须显式限定 meta nfproto ipv4，否则 IPv6 包在子链中遇到"
+        echo "#       ip saddr != @src 会因表达式不适用而评估为 false、穿透到后续打标规则"
+        echo "add rule inet fw4 mangle_prerouting iifname \"$LAN_DEV\" meta nfproto ipv4 jump $PL_CHAIN"
+
+        if [ "$BYPASS_OFFLOAD" = '1' ]; then
+            echo
+            echo '# 仅让已打标的策略路由连接跳过 fw4 flowtable 卸载（保住直连与旁路由出站满血硬件加速，'
+            echo '# 同时避免同 LAN 单臂策略流在部分 HFO/PPE/NSS 版本上缓存错误目的 MAC）。'
+            echo '# 注意：必须匹配 ct mark（而非 meta mark）且不限 ct state —— 回程包来自旁路由时'
+            echo '#       meta mark=0，且部分内核对 UNREPLIED UDP 也会触发 flow add @ft；'
+            echo '#       ct mark 仅由合法 @src LAN 入站首包置位，双向放行安全且彻底阻止卸载。'
+            echo "insert rule inet fw4 forward meta nfproto ipv4 ct mark & $MATCH_MASK == $MARK_VALUE counter accept comment \"pbr-lite: bypass flow offload\""
+        fi
+
+        if [ "$BYPASS_DNS" = '1' ] && [ "$_has_dstnat_lan" = '1' ]; then
+            echo
+            echo '# 绕过主路由 dstnat_lan 的 53 端口劫持，让分流设备的公网 DNS 查询交由旁路由处理'
+            echo "insert rule inet fw4 dstnat_lan ip saddr @$SET_SRC meta l4proto { tcp, udp } th dport 53 return comment \"pbr-lite: bypass dns redirect\""
+        fi
     } > "$_out"
 }
 
 gen_include "$TMP/include.new" || { _hist "$(pl_now)" "failed" 0 0; pl_die "生成 include 失败"; }
 
 # ---------------------------------------------------------------- 5. 语法预检
-# nft -c 是对着「当前」规则集做检查，集合已存在会报 File exists，
-# 所以用一份把集合名改掉的副本：语法/元素格式/规则结构全都验到，又不碰线上对象。
-sed -e "s/$SET_SRC/${SET_SRC}_chk/g" -e "s/$SET_DST/${SET_DST}_chk/g" \
+# 改掉集合名与子链名做 dry-run 校验，不碰线上对象。
+sed -e "s/$SET_SRC/${SET_SRC}_chk/g" \
+    -e "s/$SET_DST/${SET_DST}_chk/g" \
+    -e "s/$PL_CHAIN/${PL_CHAIN}_chk/g" \
     "$TMP/include.new" > "$TMP/include.chk"
 if ! nft -c -f "$TMP/include.chk" 2>"$TMP/nfterr"; then
     cat "$TMP/nfterr" >&2
@@ -419,7 +464,7 @@ changed=1
 [ -f "$INCLUDE" ] && cmp -s "$TMP/include.new" "$INCLUDE" && changed=0
 
 if [ "$DRY" = '1' ]; then
-    pl_log "--dry-run：changed=$changed，补集 $m 条，新文件 $(wc -l < "$TMP/include.new" | tr -d ' ') 行"
+    pl_log "--dry-run：changed=$changed，直连集合 $m 条，新文件 $(wc -l < "$TMP/include.new" | tr -d ' ') 行"
     if [ "$changed" = '1' ]; then
         if command -v diff >/dev/null 2>&1; then
             pl_log '--- 与现有文件差异（前 40 行）---'
@@ -433,9 +478,7 @@ fi
 
 if [ "$changed" = '0' ] && [ "$FORCE" = '0' ]; then
     pl_log "内容无变化（$m 条），不 reload"
-    # 内容虽然没变，镜像文件仍要同步一次：上一轮可能是回滚/手改把它们弄岔了，
-    # 这里顺手纠回来，成本只有一次 cp。
-    cp -f "$TMP/new" "$PL_NOTCN" 2>/dev/null || pl_log "警告：写 $PL_NOTCN 失败"
+    cp -f "$TMP/new" "$PL_DIRECT_SET" 2>/dev/null || pl_log "警告：写 $PL_DIRECT_SET 失败"
     _hist "$(pl_now)" "nochange" 0 "$m"
     _write_state "nochange" 0 "内容无变化" "$m" "$m" 0
     exit 0
@@ -469,25 +512,36 @@ E=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
 RELOAD_S=$((E-S)); [ "$NORELOAD" = '1' ] && RELOAD_S=0
 
 # ---------------------------------------------------------------- 8. 生效校验
-# 必须和文件条目数精确比对。用「>= 1000」这种阈值的话，即使集合压根没刷新、
-# 还是昨天的旧数据，也会被判成通过（本项目实测踩到过）。
 kc=0
 if [ "$NORELOAD" = '0' ]; then
     kc=$(nft list set inet fw4 "$SET_DST" 2>/dev/null | grep -o ',' | wc -l | tr -d ' ')
     kc=$(( ${kc:-0} + 1 ))
-    rl=$(nft list chain inet fw4 mangle_prerouting 2>/dev/null | grep -c "@$SET_DST" || true)
+    _jmp=$(nft list chain inet fw4 mangle_prerouting 2>/dev/null | grep -c "jump $PL_CHAIN" || true)
+    _ch=$(nft list chain inet fw4 "$PL_CHAIN" 2>/dev/null)
+    _drl=$(printf '%s' "$_ch" | grep -c "@$SET_DST" || true)
+    _mrl=$(printf '%s' "$_ch" | grep -c "meta mark set" || true)
+    _grl=$(printf '%s' "$_ch" | grep -c "ether saddr" || true)
+
+    _ok=0
     if [ "$ENABLED" = '1' ]; then
-        if [ "$GUARD" = '1' ]; then want=2; else want=1; fi
+        _want_g=0; [ "$GUARD" = '1' ] && _want_g=2
+        if [ "$kc" -eq "$m" ] && [ "${_jmp:-0}" -ge 1 ] && [ "${_drl:-0}" -ge 1 ] \
+           && [ "${_mrl:-0}" -ge 2 ] && [ "${_grl:-0}" -ge "$_want_g" ]; then
+            _ok=1
+        fi
     else
-        want=0
+        if [ "$kc" -eq "$m" ] && [ "${_jmp:-0}" -eq 0 ] && [ "${_mrl:-0}" -eq 0 ]; then
+            _ok=1
+        fi
     fi
-    if [ "$kc" -eq "$m" ] && [ "${rl:-0}" -ge "$want" ]; then
-        pl_log "校验通过：内核 $kc 条 == 文件 $m 条，规则引用 ${rl} 条（期望 >= $want），reload ${RELOAD_S}s"
+
+    if [ "$_ok" = '1' ]; then
+        pl_log "校验通过：内核 $kc 条 == 文件 $m 条，入口跳转 ${_jmp} 条，打标规则 ${_mrl} 条，兜底 ${_grl} 条，reload ${RELOAD_S}s"
     else
-        pl_log "校验失败：内核 $kc 条 / 文件 $m 条，规则引用 ${rl:-0} 条（期望 >= $want）"
+        pl_log "校验失败：内核 $kc 条 / 文件 $m 条，入口跳转 ${_jmp:-0}，直连引用 ${_drl:-0}，打标 ${_mrl:-0}，兜底 ${_grl:-0}"
         _rollback_latest
         _hist "$(pl_now)" "rolled_back" 1 "$m"
-        _write_state "rolled_back" 1 "内核条目与文件不一致，已回滚" "$m" "$kc" "$RELOAD_S"
+        _write_state "rolled_back" 1 "内核条目或规则与文件不一致，已回滚" "$m" "$kc" "$RELOAD_S"
         exit 1
     fi
 else
@@ -495,23 +549,23 @@ else
 fi
 
 # ---------------------------------------------------------------- 9. 收尾
-cp -f "$TMP/new" "$PL_NOTCN" 2>/dev/null || pl_log "警告：写 $PL_NOTCN 失败（影响 lookup-ip 与条目比对）"
+cp -f "$TMP/new" "$PL_DIRECT_SET" 2>/dev/null || pl_log "警告：写 $PL_DIRECT_SET 失败（影响 lookup-ip 与条目比对）"
 
-# 旧版集合清理：fw4 reload 不清 set 对象，改名后会留下两个装着一万多条元素的空壳。
-# 只在旧 include 已经不在了的时候才删，否则下次 fw4 reload 又会把它装回来。
-if [ ! -f /usr/share/nftables.d/ruleset-post/30-sdwan.nft ]; then
-    for _s in sdwan_src sdwan_notcn; do
-        [ "$_s" = "$SET_SRC" ] && continue
-        [ "$_s" = "$SET_DST" ] && continue
-        if nft list set inet fw4 "$_s" >/dev/null 2>&1; then
-            if nft delete set inet fw4 "$_s" 2>/dev/null; then
-                pl_log "已清理旧集合 $_s"
-            else
-                pl_log "清理旧集合 $_s 失败（可能仍被规则引用）"
-            fi
+# 旧版集合清理：fw4 reload 不清 set 对象，v1 升级或改名后会留下旧的空壳/大集合。
+for _s in sdwan_src sdwan_notcn pbrlite_notcn; do
+    [ "$_s" = "$SET_SRC" ] && continue
+    [ "$_s" = "$SET_DST" ] && continue
+    if [ "$_s" = 'sdwan_src' ] || [ "$_s" = 'sdwan_notcn' ]; then
+        [ -f /usr/share/nftables.d/ruleset-post/30-sdwan.nft ] && continue
+    fi
+    if nft list set inet fw4 "$_s" >/dev/null 2>&1; then
+        if nft delete set inet fw4 "$_s" 2>/dev/null; then
+            pl_log "已清理旧集合 $_s"
+        else
+            pl_log "清理旧集合 $_s 失败（可能仍被规则引用）"
         fi
-    done
-fi
+    fi
+done
 
 _hist "$(pl_now)" "ok" "$changed" "$m"
 _write_state "ok" "$changed" "" "$m" "$kc" "$RELOAD_S"

@@ -36,6 +36,8 @@ GUARD=$(d guard.enabled '1')
 # ---- 源地址（UCI list，uci get 会返回空格分隔）----
 SRC_ADDRS=$(g lan.src_addr)
 [ -n "$SRC_ADDRS" ] || SRC_ADDRS=''
+BYPASS_DNS=$(d lan.bypass_dns_redirect '0')
+[ "$BYPASS_DNS" = '1' ] || BYPASS_DNS=0
 
 # ---- 旁路由 ----
 DAE_MAC=$(d dae.mac '')
@@ -48,18 +50,20 @@ MARK_MASK=$(d mark.keep_mask '0xff00ffff')
 
 # ---- 列表来源 ----
 SRC_URL=$(d source.url 'https://ispip.clang.cn/all_cn.txt')
-MIN_ENTRIES=$(d source.min_entries '5000')
+MIN_ENTRIES=$(d source.min_entries '2000')
 MAX_DRIFT=$(d source.max_drift '40')
 
 # ---- nft 对象 ----
 SET_SRC=$(d nft.set_src 'pbrlite_src')
-SET_DST=$(d nft.set_dst 'pbrlite_notcn')
+SET_DST=$(d nft.set_dst 'pbrlite_direct')
 INCLUDE=$(d nft.include '/usr/share/nftables.d/ruleset-post/30-pbr-lite.nft')
 
 # ---- 路由层 ----
 TABLE_ID=$(d route.table_id '250')
 TABLE_NAME=$(d route.table_name 'pbrlite')
 PREF=$(d route.pref '28000')
+BYPASS_OFFLOAD=$(d route.bypass_offload '1')
+[ "$BYPASS_OFFLOAD" = '1' ] || BYPASS_OFFLOAD=0
 
 # ---- 派生：ip rule 的 fwmark 值/掩码，从 MARK_MASK 反推 ----
 # 这两个值以前在 init.d 里硬编码，和 nft 的 MARK_MASK 是「同一件事的两个写法」，
@@ -73,7 +77,7 @@ MATCH_MASK=$(pl_match_mask "$MARK_MASK" 2>/dev/null)
 DIRECT_DST=$(g direct.dst 2>/dev/null || true)
 [ -n "$DIRECT_DST" ] || DIRECT_DST=''
 
-# ---- 输出：直连白名单文件（gen-not-cn.awk 读它）----
+# ---- 输出：直连白名单文件（gen-direct.awk 读它）----
 : > "${DIRECT_OUT}.tmp" || die "无法写 $DIRECT_OUT"
 for _e in $DIRECT_DST; do
     case "$_e" in
@@ -90,6 +94,7 @@ mv -f "${DIRECT_OUT}.tmp" "$DIRECT_OUT" || die "写入 $DIRECT_OUT 失败"
     echo "ENABLED='$ENABLED'"
     echo "GUARD='$GUARD'"
     echo "SRC_ADDRS='$SRC_ADDRS'"
+    echo "BYPASS_DNS='$BYPASS_DNS'"
     echo "DAE_MAC='$DAE_MAC'"
     echo "NEXT_HOP='$NEXT_HOP'"
     echo "LAN_DEV='$LAN_DEV'"
@@ -106,6 +111,7 @@ mv -f "${DIRECT_OUT}.tmp" "$DIRECT_OUT" || die "写入 $DIRECT_OUT 失败"
     echo "TABLE_ID='$TABLE_ID'"
     echo "TABLE_NAME='$TABLE_NAME'"
     echo "PREF='$PREF'"
+    echo "BYPASS_OFFLOAD='$BYPASS_OFFLOAD'"
     echo "DIRECT_DST='$DIRECT_DST'"
     echo "DIRECT_FILE='$DIRECT_OUT'"
 } > "${OUT}.tmp" || die "无法写 $OUT"

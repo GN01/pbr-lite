@@ -133,8 +133,8 @@ _changed=''
 
 _plan() {
 	# 集合/include 相关：任何一个变了都得重新生成 include
-	for _k in ENABLED GUARD SRC_ADDRS DAE_MAC MARK_VALUE MARK_MASK \
-	          SET_SRC SET_DST INCLUDE DIRECT_DST; do
+	for _k in ENABLED GUARD SRC_ADDRS BYPASS_DNS DAE_MAC LAN_DEV MARK_VALUE MARK_MASK \
+	          SET_SRC SET_DST INCLUDE DIRECT_DST BYPASS_OFFLOAD; do
 		_pk_same "$_k" || { _need_update=1; _changed="$_changed $_k"; }
 	done
 	# 路由层相关：只影响 ip rule 与表 250，不需要碰 nft

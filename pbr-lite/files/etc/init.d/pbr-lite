@@ -39,6 +39,12 @@ install_routes() {
 		printf '%s %s\n' "$TABLE_ID" "$TABLE_NAME" >> /etc/iproute2/rt_tables
 	fi
 
+	# 同 LAN 单臂策略路由时关闭 ICMP Redirect：
+	# 路由器从 br-lan 收包再转发给同网段旁路由，默认会向客户端发 ICMP redirect，
+	# 引起 Windows/macOS/iOS 路由缓存震荡或首包异常（AN7581 实测 1.5s 连发 5 条）。
+	sysctl -w net.ipv4.conf.all.send_redirects=0 >/dev/null 2>&1
+	sysctl -w "net.ipv4.conf.${LAN_DEV}.send_redirects=0" >/dev/null 2>&1
+
 	# 预热 ARP：开机时邻居表是空的。装路由本身不依赖 ping 结果 ——
 	# next_hop 真挂了就该 fail-close（丢包），而不是悄悄退回主表走真实宽带出口。
 	ping -c1 -W1 "$NEXT_HOP" >/dev/null 2>&1

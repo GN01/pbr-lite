@@ -1,14 +1,14 @@
 #!/bin/sh
 # lookup-ip.sh -- 判断一个 IP 在本系统里会被怎么处理
 #
-# 这是「单点查询」，不是「列出集合」。界面永远不该把上万条 CIDR 吐给浏览器，
+# 这是「单点查询」，不是「列出集合」。界面永远不该把上千条 CIDR 吐给浏览器，
 # 需要看具体归属时用这个查一个。
 #
-# 判定顺序（与数据面一致）：
+# 判定顺序（与 v2 正向直连数据面一致）：
 #   1. 在直连白名单里        -> direct_whitelist （永远直连）
 #   2. 在内网/保留段里        -> direct_reserved  （永远直连，安全边界）
-#   3. 在非 CN 集合里        -> proxy            （打标送旁路由）
-#   4. 都不在                -> cn_unknown       （推定 CN，直连）
+#   3. 在直连集合里（CN）     -> direct_cn        （命中中国 IP 段，直连）
+#   4. 都不在                -> proxy            （非中国公网，打标送旁路由）
 #
 # 用法：
 #   lookup-ip.sh 8.8.8.8
@@ -34,15 +34,8 @@ is_ipv4 "$IP" || { echo "不是合法 IPv4：$IP" >&2; exit 2; }
 
 DIRECT_FILE="${DIRECT_FILE:-/var/run/pbr-lite-direct.txt}"
 
-verdict='cn_unknown'; reason='不在非 CN 集合里，按 CN 直连处理'; hit=''
-if [ -f "$DIRECT_FILE" ] && in_cidr_file "$IP" "$DIRECT_FILE"; then
-    verdict='direct_whitelist'; reason='命中直连白名单，永远直连'
-elif in_cidr_file "$IP" "$PL_EXCLUDE"; then
-    verdict='direct_reserved'; reason='属于内网/保留段，永远直连（安全边界）'
-elif [ -f "$PL_NOTCN" ] && in_cidr_file "$IP" "$PL_NOTCN"; then
-    verdict='proxy'; reason='在非 CN 集合里，命中打标规则后送旁路由'
-    # 找出命中的那条 CIDR，方便排障
-    hit=$(awk -v ip="$IP" '
+_find_cidr() {
+    awk -v ip="$1" '
     function toint(s,  o,n,i,r){ n = split(s,o,"."); r = 0; for (i=1;i<=n;i++) r = r*256 + o[i]; return r }
     BEGIN { ipn = toint(ip) }
     {
@@ -53,12 +46,22 @@ elif [ -f "$PL_NOTCN" ] && in_cidr_file "$IP" "$PL_NOTCN"; then
         if (len < 0 || len > 32) next;
         blk = 2 ^ (32 - len);
         if (int(ipn / blk) == int(net / blk)) { print $0; exit }
-    }' "$PL_NOTCN")
+    }' "$2"
+}
+
+verdict='proxy'; reason='不在直连集合里，命中打标规则后送旁路由'; hit=''
+if [ -f "$DIRECT_FILE" ] && in_cidr_file "$IP" "$DIRECT_FILE"; then
+    verdict='direct_whitelist'; reason='命中直连白名单，永远直连'
+    hit=$(_find_cidr "$IP" "$DIRECT_FILE")
+elif in_cidr_file "$IP" "$PL_EXCLUDE"; then
+    verdict='direct_reserved'; reason='属于内网/保留段，永远直连（安全边界）'
+    hit=$(_find_cidr "$IP" "$PL_EXCLUDE")
+elif [ -f "$PL_DIRECT_SET" ] && in_cidr_file "$IP" "$PL_DIRECT_SET"; then
+    verdict='direct_cn'; reason='命中直连集合（中国 IP 段），走主表直连'
+    hit=$(_find_cidr "$IP" "$PL_DIRECT_SET")
 fi
 
-# 这个 IP 的**实际去向**。
-# 判定为代理时才带 mark 去查（模拟打标后的结果）；判定为直连就按裸包里
-# 没有 mark 去查 —— 否则 CN 地址也会查到 table pbrlite，看着像全都被代理了。
+# 实际去向：仅判定为 proxy 时带 mark 模拟打标后的选路，直连按裸包查主表
 _route=''
 if [ "$verdict" = 'proxy' ] && [ -n "${MATCH_VALUE:-}" ]; then
     _route=$(ip -4 route get "$IP" mark "$MATCH_VALUE" 2>/dev/null | head -1)
