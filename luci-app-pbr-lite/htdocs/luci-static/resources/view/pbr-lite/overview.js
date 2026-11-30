@@ -223,6 +223,10 @@ return view.extend({
 				E('span', { 'class': 'pb-muted', 'id': 'pl-fpk', 'style': 'margin-left:8px' },
 					_('（其中 ct mark 快路径 %s 包）').format(fmtNum(ctr.fast_packets)))
 			]),
+			row(_('直连态快路径'), [
+				E('strong', { 'id': 'pl-dpk' }, fmtNum(ctr.direct_fast_packets)),
+				E('span', { 'class': 'pb-muted', 'id': 'pl-dbytes' }, ' ' + _('包 / %s（未卸载国内 UDP/短连接免查大集合）').format(fmtBytes(ctr.direct_fast_bytes)))
+			]),
 			row(_('循环兜底丢弃'), [
 				E('strong', { 'id': 'pl-gpk' }, fmtNum(ctr.guard_packets)),
 				E('span', { 'class': 'pb-muted' }, ' ' + _('包')),
@@ -388,6 +392,8 @@ return view.extend({
 		var mp = document.getElementById('pl-mpk');
 		var mb = document.getElementById('pl-mbytes');
 		var fp = document.getElementById('pl-fpk');
+		var dp = document.getElementById('pl-dpk');
+		var db = document.getElementById('pl-dbytes');
 		var gp = document.getElementById('pl-gpk');
 		var rl = document.getElementById('pl-rules');
 
@@ -396,6 +402,8 @@ return view.extend({
 		if (mp) mp.textContent = fmtNum(ctr.mark_packets);
 		if (mb) mb.textContent = ' ' + _('包 / %s').format(fmtBytes(ctr.mark_bytes));
 		if (fp) fp.textContent = _('（其中 ct mark 快路径 %s 包）').format(fmtNum(ctr.fast_packets));
+		if (dp) dp.textContent = fmtNum(ctr.direct_fast_packets);
+		if (db) db.textContent = ' ' + _('包 / %s（未卸载国内 UDP/短连接免查大集合）').format(fmtBytes(ctr.direct_fast_bytes));
 		if (gp) gp.textContent = fmtNum(ctr.guard_packets);
 		if (rl) rl.textContent = fmtNum(rt.rules);
 

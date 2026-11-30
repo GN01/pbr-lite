@@ -126,7 +126,18 @@ pch=$(nft list chain inet fw4 "$PL_CHAIN" 2>/dev/null)
 # 集合内容只 dump 一次
 _sd=$(nft list set inet fw4 "$SET_DST" 2>/dev/null)
 [ -n "$_sd" ] && ok "集合 $SET_DST 已装载" || no "集合 $SET_DST 不存在"
-nft list set inet fw4 "$SET_SRC" >/dev/null 2>&1 && ok "集合 $SET_SRC 已装载" || no "集合 $SET_SRC 不存在"
+_ss=$(nft list set inet fw4 "$SET_SRC" 2>/dev/null)
+if [ -n "$_ss" ]; then
+    if pl_src_needs_interval "$SRC_ADDRS"; then
+        ok "集合 $SET_SRC 已装载（CIDR 区间模式）"
+    elif printf '%s' "$_ss" | grep -q 'flags interval'; then
+        warn "集合 $SET_SRC 仍为 interval 红黑树（可重跑 pbr-lite-update --force 升级为 O(1) 哈希表）"
+    else
+        ok "集合 $SET_SRC 已装载（O(1) 哈希模式）"
+    fi
+else
+    no "集合 $SET_SRC 不存在"
+fi
 
 kc=$(printf '%s' "$_sd" | grep -o ',' | wc -l | tr -d ' ')
 kc=$(( ${kc:-0} + 1 ))
@@ -155,6 +166,12 @@ if [ "${ENABLED:-0}" = '1' ]; then
         && ok "源地址限定在 @$SET_SRC（非分流设备 O(1) 返回）" || no "子链缺少源地址限定"
     printf '%s' "$pch" | grep -q "ct mark &" \
         && ok 'ct mark 首包缓存快路径在位' || warn '未看到 ct mark 快路径规则'
+    _dm=$(pl_direct_mark "$MARK_VALUE" "$MARK_MASK" 2>/dev/null || true)
+    if [ -n "$_dm" ]; then
+        printf '%s' "$pch" | grep -qE "ct mark & .*0x0*$(printf '%s' "$_dm" | sed 's/^0x0*//').*return" \
+            && ok "直连态 ct mark 快路径在位（$_dm，未卸载国内 UDP 免查直连大集合）" \
+            || warn "未看到直连态 ct mark 快路径（可重跑 pbr-lite-update --force 启用）"
+    fi
     [ "${_drl:-0}" -ge 1 ] && ok "直连集合 @$SET_DST 放行规则在位" \
         || no "子链未引用 @$SET_DST（直连放行失效）"
     [ "${_mrl:-0}" -ge 2 ] && ok "打标规则在位（快路径 + 首包共 ${_mrl} 条）" \

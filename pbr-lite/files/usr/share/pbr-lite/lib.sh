@@ -5,7 +5,7 @@
 # 数千条 CIDR 的合并与遍历只发生在 awk 里（见 gen-direct.awk）。
 
 PL_TAG='pbr-lite'
-PL_VERSION='2.0.0'
+PL_VERSION='2.1.0'
 PL_UCI='pbr-lite'
 
 PL_CONFDIR='/usr/share/pbr-lite'
@@ -117,6 +117,39 @@ pl_match_mask() {  # $1 = 保留掩码(hex)
     _mm=$(hex2dec "$1") || return 1
     [ "$_mm" = 'ERR' ] && return 1
     dec2hex "$(awk -v m="$_mm" 'BEGIN { printf "%.0f", 4294967295 - m }')"
+}
+
+# 由「代理打标值 + 保留掩码」在同一掩码段内自动派生「直连缓存 ct mark 值」：
+#   默认 MARK_VALUE=0x010000, MARK_MASK=0xff00ffff (可用位 0x00ff0000) -> 0x20000
+#   若可用位空间仅有 1 个 bit（放不下第二个状态），返回空串自动降级为仅缓存代理态。
+pl_direct_mark() {  # $1 = 代理打标值(hex), $2 = 保留掩码(hex)
+    _mv=$(hex2dec "$1") || return 1
+    _km=$(hex2dec "$2") || return 1
+    [ "$_mv" = 'ERR' ] || [ "$_km" = 'ERR' ] && return 1
+    _dm=$(awk -v mv="$_mv" -v km="$_km" 'BEGIN {
+        mm = 4294967295 - km
+        # 优先尝试 (mv << 1) & mm（0x010000 -> 0x020000），否则尝试 mm ^ mv
+        c1 = 0; c2 = 0
+        for (i = 0; i < 32; i++) {
+            bm = int(mm / 2^i) % 2
+            bv = int(mv / 2^i) % 2
+            b1 = (i > 0) ? (int(mv / 2^(i - 1)) % 2) : 0
+            if (bm == 1 && b1 == 1) c1 += 2^i
+            if (bm == 1 && bv == 0) c2 += 2^i
+        }
+        if (c1 > 0 && c1 != mv) { printf "%.0f\n", c1; exit 0 }
+        if (c2 > 0 && c2 != mv) { printf "%.0f\n", c2; exit 0 }
+        exit 1
+    }') || return 1
+    [ -n "$_dm" ] && dec2hex "$_dm"
+}
+
+# 判断源地址列表是否包含 CIDR 网段（含 "/" 则需要 flags interval；全单 IP 可用 O(1) 哈希表）
+pl_src_needs_interval() {
+    case " $1 " in
+        */*) return 0 ;;
+        *)   return 1 ;;
+    esac
 }
 
 # ---------------------------------------------------------------- 地址判断

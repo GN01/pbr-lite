@@ -75,9 +75,9 @@ if [ "$_jmp" -ge 1 ] && [ -n "$_pch" ]; then
 fi
 rl=${rl:-0}
 
-# 命中计数：汇总子链内所有打标规则（含 ct mark 快路径 + 首包）与兜底 drop 规则
+# 命中计数：汇总子链内代理打标（含 ct mark 快路径 + 首包）、直连态 ct mark 快路径、兜底 drop
 set -- $(printf '%s' "$_pch" | awk '
-    /meta mark set/ || (/ether saddr/ && /drop/) {
+    /meta mark set/ || (/ether saddr/ && /drop/) || (/ct mark &/ && /return/ && !/meta mark set/ && !/ether saddr/) {
         p = 0; b = 0
         for (i = 1; i <= NF; i++) {
             if ($i == "packets") p = $(i + 1) + 0
@@ -88,12 +88,19 @@ set -- $(printf '%s' "$_pch" | awk '
         } else if (/meta mark set/) {
             mp += p; mb += b
             if (/ct mark &/ && !/ct mark set/) { fp += p; fb += b }
+        } else if (/ct mark &/ && /return/) {
+            dp += p; db += b
         }
     }
-    END { printf "%d %d %d %d %d %d\n", mp + 0, mb + 0, fp + 0, fb + 0, gp + 0, gb + 0 }')
+    END { printf "%d %d %d %d %d %d %d %d\n", mp + 0, mb + 0, fp + 0, fb + 0, dp + 0, db + 0, gp + 0, gb + 0 }')
 mark_pk=${1:-0}; mark_by=${2:-0}
 fast_pk=${3:-0}; fast_by=${4:-0}
-guard_pk=${5:-0}; guard_by=${6:-0}
+dfast_pk=${5:-0}; dfast_by=${6:-0}
+guard_pk=${7:-0}; guard_by=${8:-0}
+
+_ssrc=$(nft list set inet fw4 "$SET_SRC" 2>/dev/null)
+src_hash=0
+[ -n "$_ssrc" ] && ! printf '%s' "$_ssrc" | grep -q 'flags interval' && src_hash=1
 
 # ---------------------------------------------------------------- 路由层
 _rule=$(ip -4 rule show 2>/dev/null | awk -v p="$PREF" '$1 == p":"')
@@ -153,12 +160,12 @@ if [ "$JSON" = '1' ]; then
     printf '"set_src":"%s","set_dst":"%s"},' "$SET_SRC" "$SET_DST"
     printf '"runtime":{"include_exists":%s,"include_bytes":%s,"include_lines":%s,"file_entries":%s,' \
         "$([ -f "$INCLUDE" ] && echo 1 || echo 0)" "$ib" "$il" "$fe"
-    printf '"set_loaded":%s,"kernel_entries":%s,"consistent":%s,"rules":%s,"jump_ok":%s,' \
-        "$kset_ok" "$kc" "$consistent" "$rl" "$([ "$_jmp" -ge 1 ] && echo 1 || echo 0)"
+    printf '"set_loaded":%s,"kernel_entries":%s,"consistent":%s,"rules":%s,"jump_ok":%s,"src_hash":%s,' \
+        "$kset_ok" "$kc" "$consistent" "$rl" "$([ "$_jmp" -ge 1 ] && echo 1 || echo 0)" "$src_hash"
     printf '"rule_ok":%s,"route_ok":%s,"offload":"%s","offload_detail":"%s"},' \
         "$rule_ok" "$route_ok" "$(pl_jesc "$offload")" "$(pl_jesc "$offload_detail")"
-    printf '"counters":{"mark_packets":%s,"mark_bytes":%s,"fast_packets":%s,"fast_bytes":%s,"guard_packets":%s,"guard_bytes":%s},' \
-        "$mark_pk" "$mark_by" "$fast_pk" "$fast_by" "$guard_pk" "$guard_by"
+    printf '"counters":{"mark_packets":%s,"mark_bytes":%s,"fast_packets":%s,"fast_bytes":%s,"direct_fast_packets":%s,"direct_fast_bytes":%s,"guard_packets":%s,"guard_bytes":%s},' \
+        "$mark_pk" "$mark_by" "$fast_pk" "$fast_by" "$dfast_pk" "$dfast_by" "$guard_pk" "$guard_by"
     printf '"route":{"rule":"%s","default":"%s"},' \
         "$(pl_jesc "$_rule")" "$(pl_jesc "$_rdef")"
     printf '"neigh":{"mac":"%s","state":"%s","match":%s},' \
@@ -179,7 +186,7 @@ echo "  include     : ${ib} 字节 / ${il} 行"
 echo "  规则        : 入口跳转 ${_jmp} 条，子链核心规则 ${rl} 条，ip rule $PREF $([ "$rule_ok" = '1' ] && echo 在位 || echo 缺失)"
 echo "  选路        : ${_rdef:-表 $TABLE_ID 无 default 路由}"
 echo "  加速引擎    : ${offload_detail:-未开启}"
-echo "  计数        : 打标 ${mark_pk} 包（其中 ct mark 快路径 ${fast_pk} 包）/ 兜底 ${guard_pk} 包（本次重载以来）"
+echo "  计数        : 代理打标 ${mark_pk} 包（快路径 ${fast_pk} 包）/ 直连态快路径 ${dfast_pk} 包 / 兜底 ${guard_pk} 包（本次重载以来）"
 echo "  旁路由邻居  : ${n_mac:-无表项} ${n_state} $([ "$n_match" = '1' ] && echo '✅ 与配置一致' || echo '⚠️ 与配置不一致')"
 echo "  直连白名单  : ${dcount} 条"
 echo "  定时更新    : ${_cron:-未安装}"

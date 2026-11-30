@@ -215,6 +215,10 @@ done
 [ "$(band "$(hex2dec "$MARK_VALUE")" "$(hex2dec "$MARK_MASK")")" = '0' ] \
     || pl_die "MARK_MASK=$MARK_MASK 会把要置的 $MARK_VALUE 位清掉，打标永远不生效"
 
+DIRECT_MARK=$(pl_direct_mark "$MARK_VALUE" "$MARK_MASK" 2>/dev/null || true)
+_src_interval=0
+pl_src_needs_interval "$SRC_ADDRS" && _src_interval=1
+
 for _s in SET_SRC SET_DST; do
     eval "_n=\$$_s"
     echo "$_n" | grep -qE '^[A-Za-z_][A-Za-z0-9_]*$' || pl_die "$_s 不是合法的 nft 集合名：$_n"
@@ -354,14 +358,19 @@ gen_include() {
         echo '# 注意: 本文件刻意不含时间戳 —— 内容完全由输入决定，输入不变则文件不变，'
         echo '#       cmp 才能判断「有没有变化」，避免每天无谓地 reload 一次。'
         echo '#'
-        echo '# 架构（v2 正向直连 + ct mark 快路径）：'
-        echo '#   1. 集合仅存「直连地址」（CN + 14 个内网保留段 + 直连白名单），约 4400 条；'
-        echo '#   2. 专用子链先按 iifname / @src O(1) 过滤，再走 ct mark 快路径恢复已打标流，'
-        echo '#      仅新连接首包查询大集合（命中直连 return，未命中打标并写 ct mark）。'
-        echo '#   3. 使用 add set + flush set + add element 三段式，避免 fw4 reload 不清 set 的陷阱。'
+        echo '# 架构（v2.1 正向直连 + 双态 ct mark 快路径 + O(1) 哈希源集合）：'
+        echo '#   1. 源集合全单 IP 时不启用 flags interval，内核采用 O(1) 哈希表做全网第一跳过滤；'
+        echo '#   2. 直连集合仅存「直连地址」（CN + 14 个内网保留段 + 直连白名单），约 4400 条；'
+        echo '#   3. 双态 ct mark 缓存：代理态与直连态均在首包写入 ct mark，后续包 O(1) 放行，'
+        echo '#      无论是代理流还是未进 PPE 的国内 UDP/游戏/语音流，每条连接一生只查 1 次直连大集合；'
+        echo '#   4. 使用 add set + flush set + add element 三段式，避免 fw4 reload 不清 set 的陷阱。'
         echo
 
-        echo "add set inet fw4 $SET_SRC { type ipv4_addr; flags interval; }"
+        if [ "$_src_interval" = '1' ]; then
+            echo "add set inet fw4 $SET_SRC { type ipv4_addr; flags interval; }"
+        else
+            echo "add set inet fw4 $SET_SRC { type ipv4_addr; }"
+        fi
         echo "flush set inet fw4 $SET_SRC"
         printf 'add element inet fw4 %s {' "$SET_SRC"
         _first=1
@@ -401,16 +410,26 @@ gen_include() {
         echo "# 1. 非分流源设备 O(1) 跳过（直连设备、旁路由自身出站均不碰大集合）"
         echo "add rule inet fw4 $PL_CHAIN ip saddr != @$SET_SRC return"
 
+        if [ -n "$DIRECT_MARK" ]; then
+            echo "# 2a. 直连态 ct mark 快路径：已确认直连的连接（微信语音/国内游戏/国内 QUIC 等未卸载 UDP）O(1) 放行"
+            echo "add rule inet fw4 $PL_CHAIN ct mark & $MATCH_MASK == $DIRECT_MARK counter return"
+        fi
+
         if [ "$GUARD" = '1' ]; then
-            echo "# 2a. 快路径循环兜底：已打标连接若被旁路由原样转回，直接丢弃"
+            echo "# 2b. 代理态快路径循环兜底：已打标连接若被旁路由原样转回，直接丢弃"
             echo "add rule inet fw4 $PL_CHAIN ether saddr $DAE_MAC ct mark & $MATCH_MASK == $MARK_VALUE counter drop"
         fi
 
-        echo "# 2b. ct mark 快路径：已建代理连接的后续包免查大集合，直接恢复 fwmark"
+        echo "# 2c. 代理态 ct mark 快路径：已建代理连接的后续包免查大集合，直接恢复 fwmark"
         echo "add rule inet fw4 $PL_CHAIN ct mark & $MATCH_MASK == $MARK_VALUE counter meta mark set (meta mark & $MARK_MASK) | $MARK_VALUE return"
 
-        echo "# 3. 命中直连集合（CN + 内网保留段 + 直连白名单）直接返回，走主表直连"
-        echo "add rule inet fw4 $PL_CHAIN ip daddr @$SET_DST return"
+        if [ -n "$DIRECT_MARK" ]; then
+            echo "# 3. 新连接首包命中直连集合（CN + 内网保留段 + 直连白名单）：写入直连态 ct mark 后返回（后续包免查大集合）"
+            echo "add rule inet fw4 $PL_CHAIN ip daddr @$SET_DST ct mark set (ct mark & $MARK_MASK) | $DIRECT_MARK return"
+        else
+            echo "# 3. 命中直连集合（CN + 内网保留段 + 直连白名单）直接返回，走主表直连"
+            echo "add rule inet fw4 $PL_CHAIN ip daddr @$SET_DST return"
+        fi
 
         if [ "$GUARD" = '1' ]; then
             echo "# 4. 首包循环兜底：源 MAC 为旁路由且目的非直连，说明旁路由未终结并弹回"
@@ -499,6 +518,28 @@ cp -f "$TMP/include.new" "$INCLUDE" || { _hist "$(pl_now)" "failed" 0 0; pl_die 
 
 S=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
 if [ "$NORELOAD" = '0' ]; then
+    # nft 的 add set 无法原地变更已有集合的 flags（interval <-> hash），
+    # 仅在检测到内核中 SET_SRC 的 flags 与目标不一致时（升级 v2.1 或单 IP <-> CIDR 切换），
+    # 先摘除对 SET_SRC 的引用并删旧 set，随后立刻 fw4 reload 重建新结构。
+    _cur_src=$(nft list set inet fw4 "$SET_SRC" 2>/dev/null || true)
+    _reset_src=0
+    if [ -n "$_cur_src" ]; then
+        if [ "$_src_interval" = '0' ] && printf '%s' "$_cur_src" | grep -q 'flags interval'; then
+            _reset_src=1
+        elif [ "$_src_interval" = '1' ] && ! printf '%s' "$_cur_src" | grep -q 'flags interval'; then
+            _reset_src=1
+        fi
+    fi
+    if [ "$_reset_src" = '1' ]; then
+        pl_log "切换 $SET_SRC 集合结构（flags interval -> $([ "$_src_interval" = '1' ] && echo 'interval' || echo 'O(1) hash')）"
+        nft flush chain inet fw4 "$PL_CHAIN" 2>/dev/null || true
+        _dh=$(nft -a list chain inet fw4 dstnat_lan 2>/dev/null | awk '/pbr-lite: bypass dns redirect/ { print $NF }')
+        for _h in $_dh; do
+            nft delete rule inet fw4 dstnat_lan handle "$_h" 2>/dev/null || true
+        done
+        nft delete set inet fw4 "$SET_SRC" 2>/dev/null || true
+    fi
+
     if ! fw4 -q reload 2>"$TMP/fw4err"; then
         cat "$TMP/fw4err" >&2
         pl_log "fw4 reload 失败，回滚"

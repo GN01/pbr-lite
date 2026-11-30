@@ -446,9 +446,10 @@ ip saddr @pbrlite_src ip daddr @pbrlite_notcn counter meta mark set ...
 1. **正向直连集合替代补集（`gen-direct.awk` → `pbrlite_direct`）**：
    - 旧版把 CN + 保留段 + 白名单求补集，膨胀出 ~11,200 条 CIDR；
    - v2 直接做区间合并（CN + 14 个保留段 + 白名单），收敛为 ~4,400 条无重叠正向直连 CIDR（体积减 60%），配合 `ip daddr != @pbrlite_direct` 判定，同时保留「内核条目数 == 文件条目数」的精确校验。
-2. **专用子链 `pbrlite_prerouting` + `ct mark` 连接级快路径**：
-   - 入口按 `iifname "$LAN_DEV" meta nfproto ipv4 jump pbrlite_prerouting` 过滤（**关键踩坑**：`table inet` 下必须显式限定 `meta nfproto ipv4`，否则 IPv6 包在子链中遇到 `ip saddr != @src` 会因表达式不适用而返回 false、穿透到后续打标规则！）；子链首条 `ip saddr != @pbrlite_src return` 让非分流 LAN 设备 O(1) 跳过；
-   - 代理连接首包查一次 `@pbrlite_direct` 后同时写入 `meta mark` 与 `ct mark`；同一连接后续所有数据包在子链顶部直接命中 `ct mark` 恢复 `meta mark` 并 `return`，免去每次查 4,400 条区间集合。
+2. **专用子链 `pbrlite_prerouting` + 双态 `ct mark` 快路径 + O(1) 哈希 `@pbrlite_src`（v2.1）**：
+   - 入口按 `iifname "$LAN_DEV" meta nfproto ipv4 jump pbrlite_prerouting` 过滤（**关键踩坑**：`table inet` 下必须显式限定 `meta nfproto ipv4`，否则 IPv6 包在子链中遇到 `ip saddr != @src` 会因表达式不适用而返回 false、穿透到后续打标规则！）；
+   - 当 `lan.src_addr` 全为单 IP 时自动去掉 `flags interval`，让内核用 O(1) 哈希表替代红黑树过滤全网第一跳（含 CIDR 时自动保留 `flags interval`）；
+   - 双态 `ct mark` 缓存：同一掩码段（默认 `0x00ff0000`）内自动派生直连态标记 `0x020000`（不写 `meta mark`，不影响 `ip rule` 与 `bypass_offload`，国内直连照常进 PPE）；代理流与未卸载国内 UDP/短连接后续包均在子链顶部 O(1) 位运算直通，**每条连接一生只查 1 次 4,400 条直连大集合**。
 3. **自动关闭单臂 `send_redirects=0`**：
    - 同 LAN 单臂旁路由转发时，`net.ipv4.conf.<lan_dev>.send_redirects=1` 会让主路由向客户端连发 ICMP Redirect，触发客户端直连旁路由或造成非对称路径卡顿。`init.d/pbr-lite` 启动时自动置 `0`。
 4. **策略流精准跳过 flow offload（`route.bypass_offload`，默认开）**：
