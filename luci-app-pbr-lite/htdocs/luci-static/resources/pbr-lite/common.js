@@ -29,109 +29,180 @@ var callStatus = rpc.declare({ object: 'pbr-lite', method: 'status' });
 //   3. 卡片/徽章/内联 code 各写各的内联样式，深浅色主题下不统一。
 // 现在结构只负责 class，长什么样集中在这里改。
 var CSS = [
-	'/* ---- 主题适配层：不猜变量名，只用主题确实定义过的那几个（QWRT design 主题）----',
-	'   --sectionbg_color: 浅 #fff / 暗 #1c1c1e（主题自己的 .cbi-section 就用它）',
-	'   --cbiline_color:   本身就是完整的 "1px solid <色>" 简写',
-	'   缺了就退回中性半透明，深浅色下都成立，绝不再 fallback 到 #fff ---- */',
+	'/* ---- 主题适配层：复用 QWRT design 主题原生变量，深浅色自然融合 ----',
+	'   --active_color:    主题主色（design 为 #5ea69b 青绿）',
+	'   --sectionbg_color: 卡片底色（浅 #fff / 暗 #1c1c1e）',
+	'   --inputbg_color:   次级浅底（浅 #f8f8f8 / 暗 #2f2f2f；注意不能用 --badgebg_color，design 暗色下它是 #fefefe 纯白）',
+	'   --cbiline_color:   分隔线简写（"1px solid <色>"）',
+	'   缺了就退回中性半透明，绝不再 fallback 到写死 #fff ---- */',
 	'.pbrlite{',
+	'  --pb-accent:var(--active_color,#5ea69b);',
 	'  --pb-card-bg:var(--sectionbg_color,rgba(127,127,127,.06));',
+	'  --pb-subtle:var(--inputbg_color,rgba(127,127,127,.08));',
 	'  --pb-line:var(--cbiline_color,1px solid rgba(127,127,127,.14));',
-	'  --pb-muted:rgba(0,0,0,.52)}',
+	'  --pb-muted:rgba(0,0,0,.54)}',
 	'@media (prefers-color-scheme:dark){',
-	'  .pbrlite{--pb-muted:rgba(255,255,255,.60)}}',
+	'  .pbrlite{--pb-muted:rgba(255,255,255,.62)}}',
+	'/* ---- 顶部状态控制栏（致敬 ssrplus 一眼可见运行态 + 快捷操作） ---- */',
+	'.pbrlite .pb-hero{display:flex;align-items:center;justify-content:space-between;',
+	'  gap:14px;flex-wrap:wrap;padding:14px 18px;margin:0 0 14px;',
+	'  background:var(--pb-card-bg);border:1px solid rgba(127,127,127,.16);',
+	'  border-left:4px solid var(--pb-c,var(--pb-accent));border-radius:10px;',
+	'  box-shadow:0 2px 6px rgba(0,0,0,.04)}',
+	'.pbrlite .pb-hero-main{display:flex;align-items:center;gap:12px;min-width:0;flex:1}',
+	'.pbrlite .pb-hero-info{min-width:0}',
+	'.pbrlite .pb-hero-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap;',
+	'  font-size:15px;font-weight:700;line-height:1.35;margin:0 0 3px}',
+	'.pbrlite .pb-hero-sub{font-size:12.5px;color:var(--pb-muted);line-height:1.5}',
+	'.pbrlite .pb-hero-ops{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:none}',
+	'.pbrlite .pb-pulse{width:10px;height:10px;border-radius:50%;flex:none;',
+	'  background:var(--pb-c,#607d8b);box-shadow:0 0 0 3px rgba(127,127,127,.18)}',
+	'@keyframes pbPulse{0%{box-shadow:0 0 0 0 rgba(46,125,50,.45)}70%{box-shadow:0 0 0 7px rgba(46,125,50,0)}100%{box-shadow:0 0 0 0 rgba(46,125,50,0)}}',
+	'.pbrlite .pb-pulse.is-live{animation:pbPulse 2.2s infinite}',
+	'/* ---- 4 联 / 3 联 KPI 仪表盘网格 ---- */',
+	'.pbrlite .pb-kpi-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));',
+	'  gap:12px;margin:0 0 14px}',
+	'.pbrlite .pb-kpi-grid.is-3{grid-template-columns:repeat(3,minmax(0,1fr))}',
+	'@media (max-width:1024px){.pbrlite .pb-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}',
+	'@media (max-width:860px){.pbrlite .pb-kpi-grid.is-3{grid-template-columns:1fr}}',
+	'@media (max-width:560px){.pbrlite .pb-kpi-grid{grid-template-columns:1fr}}',
+	'.pbrlite .pb-kpi{position:relative;background:var(--pb-card-bg);',
+	'  border:1px solid rgba(127,127,127,.16);border-top:3px solid var(--pb-c,var(--pb-accent));',
+	'  border-radius:10px;padding:13px 15px;box-shadow:0 1px 3px rgba(0,0,0,.03);',
+	'  transition:border-color .15s ease}',
+	'.pbrlite .pb-kpi:hover{border-color:rgba(127,127,127,.30)}',
+	'.pbrlite .pb-kpi-label{font-size:11.5px;color:var(--pb-muted);font-weight:500;',
+	'  display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px}',
+	'.pbrlite .pb-kpi-val{font-size:21px;font-weight:700;line-height:1.25;',
+	'  font-variant-numeric:tabular-nums;letter-spacing:-.01em;margin-bottom:4px;',
+	'  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+	'.pbrlite .pb-kpi-sub{font-size:11.5px;color:var(--pb-muted);line-height:1.45}',
+	'.pbrlite .pb-bar{height:5px;border-radius:999px;background:rgba(127,127,127,.14);',
+	'  overflow:hidden;margin-top:8px}',
+	'.pbrlite .pb-bar-fill{height:100%;border-radius:999px;width:0%;',
+	'  background:var(--pb-c,var(--pb-accent));transition:width .35s ease}',
+	'/* ---- 双列与三列网格 ---- */',
+	'.pbrlite .pb-grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:0 0 14px}',
+	'.pbrlite .pb-grid-2>.pb-card{margin:0}',
+	'@media (max-width:920px){.pbrlite .pb-grid-2{grid-template-columns:1fr}}',
+	'/* ---- ssrplus 风格「连通与选路快检」网格 ---- */',
+	'.pbrlite .pb-check-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}',
+	'@media (max-width:860px){.pbrlite .pb-check-grid{grid-template-columns:1fr}}',
+	'.pbrlite .pb-check-item{display:flex;align-items:center;justify-content:space-between;',
+	'  gap:10px;padding:10px 12px;border-radius:8px;background:var(--pb-subtle);',
+	'  color:inherit;border:1px solid rgba(127,127,127,.18)}',
+	'.pbrlite .pb-check-info{min-width:0;flex:1}',
+	'.pbrlite .pb-check-name{font-size:12.5px;font-weight:600;line-height:1.35;margin-bottom:2px}',
+	'.pbrlite .pb-check-res{font-size:11.5px;color:var(--pb-muted);line-height:1.4;word-break:break-all}',
+	'/* ---- 设备 IP 胶囊组 ---- */',
+	'.pbrlite .pb-chips{display:flex;flex-wrap:wrap;gap:5px;align-items:center}',
+	'.pbrlite .pb-chip{display:inline-flex;align-items:center;gap:4px;',
+	'  font-family:var(--font-mono,ui-monospace,Menlo,Consolas,monospace);',
+	'  font-size:11.5px;padding:2px 8px;border-radius:6px;color:inherit;',
+	'  background:var(--pb-subtle);border:1px solid rgba(127,127,127,.22)}',
 	'/* ---- 卡片：pb.card() 与 form.Map 的分节共用同一套外观 ---- */',
 	'.pbrlite .pb-card,',
 	'.pbrlite .cbi-map>.cbi-section:not(.pb-card){',
 	'  position:relative;background:var(--pb-card-bg);',
-	'  border:1px solid rgba(127,127,127,.16);border-radius:8px;',
-	'  padding:16px 18px;margin:0 0 14px;box-shadow:0 1px 2px rgba(0,0,0,.03)}',
-	'/* 投影在深色底上没有意义，反而像脏边 */',
+	'  border:1px solid rgba(127,127,127,.16);border-radius:10px;',
+	'  padding:15px 18px;margin:0 0 14px;box-shadow:0 1px 3px rgba(0,0,0,.03)}',
 	'@media (prefers-color-scheme:dark){',
-	'  .pbrlite .pb-card,',
-	'  .pbrlite .cbi-map>.cbi-section:not(.pb-card){box-shadow:none}}',
+	'  .pbrlite .pb-hero,.pbrlite .pb-kpi,',
+	'  .pbrlite .pb-card,.pbrlite .cbi-map>.cbi-section:not(.pb-card){box-shadow:none}}',
 	'.pbrlite .pb-card>h3,',
 	'.pbrlite .cbi-map>.cbi-section:not(.pb-card)>h3{',
-	'  margin:0 0 12px;padding:0 0 10px;',
-	'  font-size:14px;font-weight:600;line-height:1.4;text-transform:none;',
+	'  display:flex;align-items:center;gap:8px;margin:0 0 11px;padding:0 0 9px;',
+	'  font-size:13.5px;font-weight:600;line-height:1.4;text-transform:none;',
 	'  color:inherit;border-bottom:var(--pb-line)}',
-	'/* 卡片工具（如「刷新」）：浮在标题行右端，不占流，避免标题与内容之间出现空白 */',
-	'.pbrlite .pb-card-tool{position:absolute;top:12px;right:16px;z-index:1}',
-	'/* 分节描述：和标题拉开一点，别贴着表单 */',
-	'.pbrlite .cbi-section-descr{margin:0 0 12px;font-size:12.5px;',
-	'  color:var(--pb-muted);line-height:1.7}',
-	'/* ---- 表单行：标签列与键值表对齐 ---- */',
-	'.pbrlite .cbi-value{padding:7px 0;align-items:flex-start}',
-	'.pbrlite .cbi-value-title{width:190px;min-width:150px;padding-top:6px;',
-	'  font-size:13px;color:var(--pb-muted);font-weight:400;flex:none}',
+	'.pbrlite .pb-card>h3::before,',
+	'.pbrlite .cbi-map>.cbi-section:not(.pb-card)>h3::before{',
+	'  content:"";width:3px;height:14px;border-radius:2px;',
+	'  background:var(--pb-accent);flex:none}',
+	'/* 卡片工具（如「刷新」「一键全部检测」）：浮在标题行右端 */',
+	'.pbrlite .pb-card-tool{position:absolute;top:11px;right:16px;z-index:1}',
+	'/* 分节描述：紧凑清晰 */',
+	'.pbrlite .cbi-section-descr{margin:-2px 0 10px;font-size:12px;',
+	'  color:var(--pb-muted);line-height:1.6}',
+	'/* ---- 紧凑表单行（借鉴 ssrplus optimize_cbi_ui，去除冗余空行） ---- */',
+	'.pbrlite .cbi-value{padding:6px 0;align-items:flex-start;',
+	'  border-bottom:1px solid rgba(127,127,127,.07)}',
+	'.pbrlite .cbi-value:last-child{border-bottom:0}',
+	'.pbrlite .cbi-value-title{width:180px;min-width:140px;padding-top:5px;',
+	'  font-size:13px;color:var(--pb-muted);font-weight:500;flex:none}',
 	'.pbrlite .cbi-value-field{font-size:13px}',
+	'.pbrlite .cbi-value-description{margin-top:4px;font-size:11.5px;',
+	'  color:var(--pb-muted);line-height:1.55}',
+	'.pbrlite .cbi-value-field>br{display:none}',
 	'@media (max-width:640px){',
 	'  .pbrlite .cbi-value-title{width:auto;display:block;padding-bottom:2px}}',
 	'/* ---- 键值表（概览/规则源/诊断共用） ---- */',
 	'.pbrlite table.pb-kv{width:100%;border-collapse:collapse;margin:0}',
-	'.pbrlite table.pb-kv td{padding:7px 0;text-align:left;vertical-align:top;',
-	'  border-bottom:1px solid rgba(127,127,127,.08);font-size:13px;line-height:1.65}',
+	'.pbrlite table.pb-kv td{padding:6px 0;text-align:left;vertical-align:top;',
+	'  border-bottom:1px solid rgba(127,127,127,.08);font-size:12.5px;line-height:1.6}',
 	'.pbrlite table.pb-kv tr:last-child td{border-bottom:0}',
-	'.pbrlite table.pb-kv td.pb-k{width:190px;min-width:150px;padding-right:16px;',
-	'  color:var(--pb-muted)}',
+	'.pbrlite table.pb-kv td.pb-k{width:145px;min-width:115px;padding-right:12px;',
+	'  color:var(--pb-muted);font-weight:500}',
 	'@media (max-width:640px){',
 	'  .pbrlite table.pb-kv td{display:block;width:auto !important;border-bottom:0;padding:2px 0}',
 	'  .pbrlite table.pb-kv tr{display:block;padding:6px 0;border-bottom:1px solid rgba(127,127,127,.08)}}',
-	'/* ---- 徽章：语义色由 --pb-c 传入（JS 只写变量，不写死颜色），',
-	'   这样暗色下能用 color-mix 统一提亮，不必为每个语义色维护两套值 ---- */',
+	'/* ---- 徽章：语义色由 --pb-c 传入 ---- */',
 	'.pbrlite .pb-badge{display:inline-block;padding:1px 8px;border-radius:999px;',
-	'  font-size:11px;font-weight:500;line-height:1.7;white-space:nowrap;vertical-align:baseline;',
+	'  font-size:11px;font-weight:600;line-height:1.65;white-space:nowrap;vertical-align:baseline;',
 	'  color:var(--pb-c,#3b82f6);background:rgba(127,127,127,.10);',
 	'  border:1px solid rgba(127,127,127,.22)}',
-	'/* ---- 顶部状态条：左侧色条 + 圆点，替代实心横幅 ---- */',
+	'/* ---- 顶部状态条（兼容其它页） ---- */',
 	'.pbrlite .pb-banner{display:flex;align-items:center;gap:10px;',
-	'  padding:11px 14px;margin:0 0 14px;border:1px solid rgba(127,127,127,.16);',
+	'  padding:10px 14px;margin:0 0 14px;border:1px solid rgba(127,127,127,.16);',
 	'  border-left:3px solid var(--pb-c,#607d8b);border-radius:8px;',
-	'  font-size:13px;line-height:1.6;background:rgba(127,127,127,.05)}',
+	'  font-size:13px;line-height:1.55;background:rgba(127,127,127,.05)}',
 	'.pbrlite .pb-dot{width:7px;height:7px;border-radius:50%;flex:none;',
 	'  background:var(--pb-c,#607d8b)}',
-	'/* 支持 color-mix 时用语义色做真正的浅底；暗色下把色相往白里混，',
-	'   否则 #2e7d32 这种深绿落在 #1c1c1e 上几乎看不见 ---- */',
 	'@supports (color:color-mix(in srgb,red 50%,white)){',
 	'  .pbrlite .pb-badge{',
-	'    background:color-mix(in srgb,var(--pb-c,#3b82f6) 12%,transparent);',
-	'    border-color:color-mix(in srgb,var(--pb-c,#3b82f6) 30%,transparent)}',
+	'    background:color-mix(in srgb,var(--pb-c,#3b82f6) 11%,transparent);',
+	'    border-color:color-mix(in srgb,var(--pb-c,#3b82f6) 28%,transparent)}',
 	'  .pbrlite .pb-banner{',
 	'    background:color-mix(in srgb,var(--pb-c,#607d8b) 7%,transparent);',
 	'    border-color:color-mix(in srgb,var(--pb-c,#607d8b) 22%,transparent)}',
+	'  .pbrlite .pb-hero{',
+	'    background:linear-gradient(90deg,color-mix(in srgb,var(--pb-c,#5ea69b) 6%,var(--pb-card-bg)) 0%,var(--pb-card-bg) 42%)}',
 	'  @media (prefers-color-scheme:dark){',
 	'    .pbrlite .pb-badge{',
-	'      color:color-mix(in srgb,var(--pb-c,#3b82f6) 55%,#fff);',
+	'      color:color-mix(in srgb,var(--pb-c,#3b82f6) 58%,#fff);',
 	'      background:color-mix(in srgb,var(--pb-c,#3b82f6) 20%,transparent);',
 	'      border-color:color-mix(in srgb,var(--pb-c,#3b82f6) 42%,transparent)}',
 	'    .pbrlite .pb-banner{',
 	'      background:color-mix(in srgb,var(--pb-c,#607d8b) 15%,transparent);',
 	'      border-color:color-mix(in srgb,var(--pb-c,#607d8b) 28%,transparent);',
 	'      border-left-color:color-mix(in srgb,var(--pb-c,#607d8b) 55%,#fff)}',
-	'    .pbrlite .pb-dot{background:color-mix(in srgb,var(--pb-c,#607d8b) 60%,#fff)}}}',
+	'    .pbrlite .pb-dot,.pbrlite .pb-pulse{background:color-mix(in srgb,var(--pb-c,#607d8b) 60%,#fff)}}}',
 	'/* ---- 内联 code ---- */',
 	'.pbrlite code{font-family:var(--font-mono,ui-monospace,Menlo,Consolas,monospace);',
-	'  font-size:12px;font-style:normal;background:rgba(127,127,127,.09);',
-	'  border:1px solid rgba(127,127,127,.12);border-radius:4px;padding:1px 5px;',
+	'  font-size:11.5px;font-style:normal;background:rgba(127,127,127,.09);',
+	'  border:1px solid rgba(127,127,127,.13);border-radius:4px;padding:1px 5px;',
 	'  word-break:break-all}',
-	'/* ---- 按钮：只收拾本 app 自己的按钮，主题控件（动态列表的红×/蓝+）不动 ---- */',
+	'/* ---- 按钮 ---- */',
 	'.pbrlite .pb-ghost{background:transparent !important;',
 	'  border:1px solid rgba(127,127,127,.28) !important;',
 	'  color:var(--pb-muted) !important;box-shadow:none !important;',
-	'  font-size:12px !important;padding:1px 10px !important}',
+	'  font-size:12px !important;padding:2px 10px !important;border-radius:6px !important}',
+	'.pbrlite .pb-mini-btn{padding:2px 10px !important;font-size:11.5px !important;',
+	'  line-height:1.5 !important;border-radius:6px !important;flex:none}',
 	'/* ---- 自检：告警块与折叠组 ---- */',
-	'.pbrlite .pb-warnbox{background:rgba(239,108,0,.06);',
-	'  border:1px solid rgba(239,108,0,.2);border-radius:6px;',
-	'  padding:8px 12px;margin:0 0 10px;font-size:13px}',
-	'.pbrlite details{border:1px solid rgba(127,127,127,.12);border-radius:6px;',
-	'  padding:6px 10px;margin:4px 0;font-size:13px}',
-	'.pbrlite details>summary{cursor:pointer;font-weight:500;outline:none}',
-	'.pbrlite details[open]{background:rgba(127,127,127,.03)}',
+	'.pbrlite .pb-warnbox{background:rgba(239,108,0,.07);',
+	'  border:1px solid rgba(239,108,0,.24);border-radius:8px;',
+	'  padding:10px 14px;margin:0 0 10px;font-size:12.5px}',
+	'.pbrlite .pb-verify-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}',
+	'@media (max-width:960px){.pbrlite .pb-verify-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}',
+	'@media (max-width:600px){.pbrlite .pb-verify-grid{grid-template-columns:1fr}}',
+	'.pbrlite details{border:1px solid rgba(127,127,127,.13);border-radius:8px;',
+	'  padding:7px 11px;margin:0;font-size:12.5px;background:var(--pb-subtle)}',
+	'.pbrlite details>summary{cursor:pointer;font-weight:600;outline:none;line-height:1.45}',
+	'.pbrlite details[open]{background:var(--pb-card-bg);grid-column:1 / -1}',
 	'.pbrlite details ul{margin:6px 0 2px;padding-left:18px}',
-	'.pbrlite details li{padding:2px 0;font-size:12px;line-height:1.6}',
+	'.pbrlite details li{padding:2px 0;font-size:12px;line-height:1.55}',
 	'/* ---- 杂项 ---- */',
 	'.pbrlite .pb-muted{color:var(--pb-muted)}',
-	'/* 语义文字色：浅色用深色值；暗色必须提亮 —— #dc2626 落在 #1c1c1e 上约 3.4:1，',
-	'   读起来费劲，换成 #ff8a80 有 7.6:1。所以状态文字一律走这三个类，不写内联色 ---- */',
 	'.pbrlite .pb-ok{color:#2e7d32}',
 	'.pbrlite .pb-warn{color:#b45309}',
 	'.pbrlite .pb-err{color:#c62828}',
@@ -139,7 +210,52 @@ var CSS = [
 	'  .pbrlite .pb-ok{color:#81c995}',
 	'  .pbrlite .pb-warn{color:#ffb74d}',
 	'  .pbrlite .pb-err{color:#ff8a80}}',
-	'.pbrlite .pb-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}'
+	'.pbrlite .pb-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}',
+	'/* ---- 子页组件：速览条 / 快捷胶囊 / 现代代码块 / 紧凑表格 / 变更提示 ---- */',
+	'.pbrlite .pb-strip{display:flex;align-items:center;justify-content:space-between;',
+	'  flex-wrap:wrap;gap:8px 14px;padding:10px 14px;margin:0 0 14px;',
+	'  background:var(--pb-card-bg);border:1px solid rgba(127,127,127,.16);',
+	'  border-left:3px solid var(--pb-c,var(--pb-accent));border-radius:10px;font-size:12.5px}',
+	'.pbrlite .pb-strip-items{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}',
+	'.pbrlite .pb-presets{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:8px}',
+	'.pbrlite .pb-preset{display:inline-flex;align-items:center;gap:5px;cursor:pointer;',
+	'  padding:3px 9px;border-radius:999px;font-size:11.5px;line-height:1.45;',
+	'  background:var(--pb-subtle);color:inherit;border:1px solid rgba(127,127,127,.22);',
+	'  transition:border-color .15s ease,color .15s ease}',
+	'.pbrlite .pb-preset:hover{border-color:var(--pb-accent);color:var(--pb-accent)}',
+	'.pbrlite .pb-preset-ip{font-family:var(--font-mono,ui-monospace,Menlo,Consolas,monospace);font-weight:600}',
+	'.pbrlite .pb-preset-lbl{color:var(--pb-muted);font-size:11px}',
+	'.pbrlite .pb-code-box{border:1px solid rgba(127,127,127,.20);border-radius:8px;',
+	'  overflow:hidden;background:var(--pb-subtle)}',
+	'.pbrlite .pb-code-head{display:flex;align-items:center;justify-content:space-between;',
+	'  gap:8px;padding:6px 10px;border-bottom:1px solid rgba(127,127,127,.16);',
+	'  background:rgba(127,127,127,.06);font-size:11.5px;color:var(--pb-muted)}',
+	'.pbrlite .pb-code-title{font-family:var(--font-mono,ui-monospace,Menlo,Consolas,monospace);',
+	'  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+	'.pbrlite pre.pb-code-pre{margin:0;padding:10px 12px;overflow:auto;font-size:11.5px;',
+	'  line-height:1.5;font-family:var(--font-mono,ui-monospace,Menlo,Consolas,monospace);',
+	'  background:transparent;border:0;color:inherit;white-space:pre-wrap;overflow-wrap:anywhere}',
+	'.pbrlite table.pb-table{width:100%;border-collapse:collapse;margin:0;font-size:12.5px}',
+	'.pbrlite table.pb-table th{text-align:left;padding:7px 10px;font-size:11.5px;',
+	'  font-weight:600;color:var(--pb-muted);background:var(--pb-subtle);',
+	'  border-bottom:1px solid rgba(127,127,127,.18)}',
+	'.pbrlite table.pb-table td{text-align:left;padding:8px 10px;vertical-align:middle;',
+	'  border-bottom:1px solid rgba(127,127,127,.10);font-variant-numeric:tabular-nums}',
+	'.pbrlite table.pb-table tr:last-child td{border-bottom:0}',
+	'.pbrlite table.pb-table tbody tr:hover td{background:rgba(127,127,127,.05)}',
+	'.pbrlite table.pb-table .pb-col-act{text-align:right;white-space:nowrap}',
+	'.pbrlite .pb-op-list{display:flex;flex-direction:column;gap:10px}',
+	'.pbrlite .pb-op-item{display:flex;align-items:center;justify-content:space-between;',
+	'  gap:12px;flex-wrap:wrap;padding:11px 13px;border-radius:8px;',
+	'  background:var(--pb-subtle);border:1px solid rgba(127,127,127,.18)}',
+	'.pbrlite .pb-op-info{min-width:0;flex:1}',
+	'.pbrlite .pb-op-title{font-size:13px;font-weight:600;line-height:1.35;margin-bottom:2px}',
+	'.pbrlite .pb-op-desc{font-size:11.5px;color:var(--pb-muted);line-height:1.45}',
+	'.pbrlite .pb-hint-box{padding:10px 13px;border-radius:8px;background:var(--pb-subtle);',
+	'  border:1px solid rgba(127,127,127,.18);border-left:3px solid var(--pb-c,#2e7d32)}',
+	'.pbrlite .pb-hint-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px}',
+	'.pbrlite .pb-hint-chips{display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin-top:8px}',
+	'.pbrlite .pb-hint-note{margin-top:6px;font-size:11.5px;color:var(--pb-muted);line-height:1.5}'
 ].join('\n');
 
 function ensureStyle() {
@@ -243,6 +359,19 @@ function banner(kind, text) {
 		E('span', { 'class': 'pb-dot' }),
 		E('span', {}, text)
 	]);
+}
+
+// IP 胶囊组：把空格分隔的地址串渲染成易读胶囊
+function chips(str) {
+	var list = String(str || '').trim().split(/\s+/).filter(function(x) { return x !== ''; });
+
+	if (!list.length)
+		return E('span', { 'class': 'pb-muted' }, '-');
+
+	return E('div', { 'class': 'pb-chips' },
+		list.map(function(ip) {
+			return E('span', { 'class': 'pb-chip' }, ip);
+		}));
 }
 
 // ---------------------------------------------------------------- 格式化
@@ -469,17 +598,24 @@ function copyButton(getText, label) {
 	return btn;
 }
 
-// 带复制按钮的只读代码块。返回 { node, set }，set 用来换内容。
-function codeBlock(text, height) {
-	var pre = E('pre', { 'style': codeStyle(height) }, text || '');
+// 带顶栏与复制按钮的只读代码块。返回 { node, set, pre }，set 用来换内容。
+function codeBlock(text, height, title) {
+	var pre = E('pre', {
+		'class': 'pb-code-pre',
+		'style': 'max-height:' + (height || '20em')
+	}, text || '');
+
 	var btn = copyButton(function() { return pre.textContent || ''; }, _('复制'));
+	btn.className = 'btn cbi-button pb-ghost pb-mini-btn';
+
+	var head = E('div', { 'class': 'pb-code-head' }, [
+		E('span', { 'class': 'pb-code-title' }, title || _('只读输出')),
+		btn
+	]);
 
 	return {
 		pre: pre,
-		node: E('div', {}, [
-			pre,
-			E('div', { 'style': 'display:flex;justify-content:flex-end;margin-top:.35em' }, btn)
-		]),
+		node: E('div', { 'class': 'pb-code-box' }, [ head, pre ]),
 		set: function(t) { pre.textContent = t || ''; }
 	};
 }
@@ -801,14 +937,26 @@ function settingsPage(opts) {
 			this.hintBody = E('div', {});
 			var hintCard = card(_('保存后会发生什么'), this.hintBody);
 
+			this.headerHost = opts.header ? E('div', {}) : null;
+
 			return m.render().then(function(node) {
 				// padding-bottom：主题把「保存 / 复位」放在底部固定条里（cbi-page-actions），
 				// 页面到底时按钮正好压在条下面，滚也滚不开。
-				var wrap = E('div', { 'class': 'pbrlite', 'style': 'padding-bottom:5em' }, [ node, hintCard, self.panel.node ]);
+				var kids = [];
+
+				if (self.headerHost)
+					kids.push(self.headerHost);
+
+				kids.push(node, hintCard, self.panel.node);
+
+				var wrap = E('div', { 'class': 'pbrlite', 'style': 'padding-bottom:5em' }, kids);
 
 				// collect() 要用它当查询根：这里 wrap 还没挂进 #view，
 				// document.querySelector 查不到表单里的任何控件。
 				self.root = wrap;
+
+				if (opts.header && self.headerHost)
+					self.renderHeader();
 
 				var timer = null;
 				var bump = function() {
@@ -831,6 +979,19 @@ function settingsPage(opts) {
 
 				return wrap;
 			});
+		},
+
+		renderHeader: function() {
+			if (!opts.header || !this.headerHost)
+				return;
+
+			var el = opts.header(this);
+			this.headerHost.textContent = '';
+
+			if (Array.isArray(el))
+				el.forEach(function(n) { if (n) this.headerHost.appendChild(n); }, this);
+			else if (el)
+				this.headerHost.appendChild(el);
 		},
 
 		// 从表单收集「值 → 配置文件里的样子」。
@@ -875,33 +1036,48 @@ function settingsPage(opts) {
 			return this.collect().then(function(values) {
 				var changed = diffFields(values, self.live);
 				var r = radiusOf(changed);
-				var kids = [];
+				var color = changed.length ? radiusColor(r) : '#2e7d32';
+				var inner = [];
 
 				if (!changed.length) {
-					kids.push(E('span', { 'class': 'pb-ok' },
-						_('表单值与当前生效值一致，无需应用')));
+					inner.push(E('div', { 'class': 'pb-hint-head' }, [
+						E('span', { 'class': 'pb-dot', 'style': '--pb-c:#2e7d32' }),
+						E('span', { 'class': 'pb-ok' }, _('表单值与当前生效值一致，无需应用'))
+					]));
 				}
 				else {
-					kids.push(E('div', { 'style': 'margin-bottom:.4em' },
-						E('strong', { 'style': 'color:' + radiusColor(r) }, radiusText(r))));
+					var badgeTxt = (r.include && r.rule) ? _('双层变更')
+						: r.include ? _('重建规则')
+						: r.rule ? _('仅路由表')
+						: _('仅判据');
 
-					kids.push(E('div', { 'style': 'font-size:92%' }, _('改动项：') +
-						changed.map(function(f) { return f.label; }).join(_('、'))));
+					inner.push(E('div', { 'class': 'pb-hint-head' }, [
+						tag(badgeTxt, color),
+						E('strong', {}, radiusText(r))
+					]));
+
+					var chipsRow = [ E('span', { 'class': 'pb-muted', 'style': 'font-size:11.5px' }, _('改动项：')) ];
+					changed.forEach(function(f) {
+						chipsRow.push(E('span', { 'class': 'pb-chip' }, f.label));
+					});
+					inner.push(E('div', { 'class': 'pb-hint-chips' }, chipsRow));
 
 					if (r.include) {
-						kids.push(E('div', { 'style': 'margin-top:.4em;font-size:92%;color:var(--pb-muted)' },
-							_('重建时会用上一次缓存的 CN 列表，不会再下载一遍（除非你改了列表地址）。')));
+						inner.push(E('div', { 'class': 'pb-hint-note' },
+							_('使用本地缓存重建，不重新下载列表；失败自动回滚。')));
 					}
 
 					if (r.rule && !r.include) {
-						kids.push(E('div', { 'style': 'margin-top:.4em;font-size:92%;color:var(--pb-muted)' },
-							_('路由表重装是幂等的：先删旧 ip rule 再装新的，中间不 flush 表，') +
-							_('打标流量不会掉回主表。')));
+						inner.push(E('div', { 'class': 'pb-hint-note' },
+							_('幂等重装路由规则，不中断已建立分流。')));
 					}
 				}
 
 				self.hintBody.textContent = '';
-				kids.forEach(function(k) { self.hintBody.appendChild(k); });
+				self.hintBody.appendChild(E('div', {
+					'class': 'pb-hint-box',
+					'style': '--pb-c:' + color
+				}, inner));
 			}).catch(function() {});
 		},
 
@@ -943,11 +1119,14 @@ function settingsPage(opts) {
 						if (job.state != 'done' && job.state != 'warn')
 							return;
 
-						// 应用成功：把「已生效快照」换成新的，否则提示区会一直报同样的改动
-						return callExport().then(function(e) {
-							if (e && e.ok)
-								self.live = parseExport(e.text);
+						// 应用成功：把「已生效快照」与顶部速览换成新的，否则提示区会一直报同样的改动
+						return Promise.all([ callExport(), callStatus() ]).then(function(res) {
+							if (res[0] && res[0].ok)
+								self.live = parseExport(res[0].text);
+							if (res[1])
+								self.status = res[1];
 
+							self.renderHeader();
 							return self.refreshHint();
 						});
 					}
@@ -979,6 +1158,7 @@ var API = {
 	kv:           kv,
 	tag:          tag,
 	banner:       banner,
+	chips:        chips,
 	fmtBytes:     fmtBytes,
 	fmtTime:      fmtTime,
 	fmtDur:       fmtDur,

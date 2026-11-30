@@ -6,9 +6,9 @@
 'require pbr-lite.common as pb';
 
 /*
- * PBR Lite 概览（只读）
+ * PBR Lite 概览（控制台风格）
  *
- * 约束（来自设计稿 C1）：界面里只出现「计数」，绝不渲染那 1.1 万条 CIDR。
+ * 约束（来自设计稿 C1）：界面里只出现「计数」，绝不渲染数千条 CIDR。
  * 需要看单条归属时走 lookup_ip，一次一个 IP。
  *
  * 所有数据来自 ubus 对象 pbr-lite，不在这里拼任何 shell 命令。
@@ -28,15 +28,36 @@ var callVerify = rpc.declare({
 	expect: { }
 });
 
+var callDetect = rpc.declare({
+	object: 'pbr-lite',
+	method: 'detect_peer',
+	params: [ 'ip' ],
+	expect: { }
+});
+
+var callLookup = rpc.declare({
+	object: 'pbr-lite',
+	method: 'lookup_ip',
+	params: [ 'ip' ],
+	expect: { }
+});
+
+var callUpdate = rpc.declare({
+	object: 'pbr-lite',
+	method: 'update',
+	params: [ 'no_fetch' ],
+	expect: { }
+});
+
 var COLORS = {
-	ok:   '#2e7d32',
-	warn: '#ef6c00',
-	err:  '#c62828',
-	idle: '#607d8b'
+	ok:     '#2e7d32',
+	accent: '#5ea69b',
+	warn:   '#ef6c00',
+	err:    '#c62828',
+	idle:   '#607d8b'
 };
 
 function badge(text, kind) {
-	// 样式统一走 pb.tag（浅底徽章），这里只保留「语义 → 颜色」的映射
 	return pb.tag(text, COLORS[kind] || COLORS.idle);
 }
 
@@ -47,6 +68,8 @@ function fmtNum(n) {
 
 function fmtBytes(n) {
 	n = +n || 0;
+	if (n >= 1073741824)
+		return '%.2f GiB'.format(n / 1073741824);
 	if (n >= 1048576)
 		return '%.1f MiB'.format(n / 1048576);
 	if (n >= 1024)
@@ -81,8 +104,6 @@ function sinceText(ts) {
 	return _('%d 天前').format(Math.floor(s / 86400));
 }
 
-// 键值表的结构与 pb.kv 完全一致（class 决定样式，见 common.js 的 CSS），
-// 这里保留 row/table 两个函数只是因为调用点太多，不值得为改名动它们。
 function row(label, value) {
 	return E('tr', { 'class': 'tr' }, [
 		E('td', { 'class': 'td pb-k' }, label),
@@ -97,23 +118,35 @@ function table(rows) {
 }
 
 function card(title, body) {
-	// 两个坑（都实测踩过）：
-	//   1. 部分主题（例如 QWRT）把 fieldset 的 legend 设成 display:none，
-	//      用它当标题会整块「看不见」，所以标题用 h3，不依赖主题。
-	//   2. LuCI 的 E() 不递归嵌套数组，pb.card 内部已手工拍平。
 	return pb.card(title, body);
+}
+
+function kpiBox(color, labelNode, valNode, subNode, extraNode) {
+	var kids = [
+		E('div', { 'class': 'pb-kpi-label' }, labelNode),
+		valNode,
+		subNode
+	];
+
+	if (extraNode)
+		kids.push(extraNode);
+
+	return E('div', {
+		'class': 'pb-kpi',
+		'style': '--pb-c:' + color
+	}, kids);
 }
 
 return view.extend({
 	load: function() {
-		// 只等 status（实测 0.65s）。自检要 1~3s，而且是纯诊断信息，
-		// 不该挡首屏 —— 早先这里 Promise.all 把两者一起等，页面打开硬生生 4 秒多。
-		// 现在渲染完再异步跑自检，自检卡自己填内容。
+		// 首屏只等 status（约 0.5s），自检异步补齐，避免阻塞打开
 		return callStatus();
 	},
 
 	/* ------------------------------------------------------------ 渲染 */
 	render: function(st) {
+		var self = this;
+
 		st = st || {};
 		var cfg = st.config || {};
 		var rt = st.runtime || {};
@@ -122,7 +155,9 @@ return view.extend({
 		var cron = st.cron || {};
 		var last = (st.state && st.state.last_run) || {};
 
+		this.status = st;
 		this.refs = {};
+		this.panel = pb.jobPanel();
 
 		if (st.ok === false) {
 			return E('div', { 'class': 'cbi-map pbrlite' }, [
@@ -133,99 +168,199 @@ return view.extend({
 			]);
 		}
 
-		this.refs.banner = E('div', { 'id': 'pl-banner' });
+		/* ---- 1. 顶部 Hero 状态控制栏 ---- */
+		this.refs.heroPulse = E('span', { 'class': 'pb-pulse' });
+		this.refs.heroTitle = E('span', {}, _('PBR Lite'));
+		this.refs.heroTags  = E('span', { 'class': 'pb-actions', 'style': 'gap:6px' });
+		this.refs.heroSub   = E('div', { 'class': 'pb-hero-sub' });
 
-		/* ---- 运行状态 ---- */
+		var btnQuickRebuild = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-action pb-mini-btn',
+			'click': ui.createHandlerFn(this, 'handleQuickRebuild')
+		}, _('重建规则'));
+
+		var btnRefresh = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button pb-ghost',
+			'click': ui.createHandlerFn(this, 'handleRefresh')
+		}, _('刷新状态'));
+
+		this.refs.hero = E('div', { 'class': 'pb-hero' }, [
+			E('div', { 'class': 'pb-hero-main' }, [
+				this.refs.heroPulse,
+				E('div', { 'class': 'pb-hero-info' }, [
+					E('div', { 'class': 'pb-hero-title' }, [
+						this.refs.heroTitle,
+						this.refs.heroTags
+					]),
+					this.refs.heroSub
+				])
+			]),
+			E('div', { 'class': 'pb-hero-ops' }, [
+				btnQuickRebuild,
+				btnRefresh
+			])
+		]);
+
+		/* ---- 2. 4 联 KPI 仪表盘 ---- */
+		this.refs.kpiRouteBadge = E('span');
+		this.refs.kpiRouteVal   = E('div', { 'class': 'pb-kpi-val' }, '-');
+		this.refs.kpiRouteSub   = E('div', { 'class': 'pb-kpi-sub' }, '-');
+		this.refs.kpiRouteCard  = kpiBox(COLORS.ok,
+			[ E('span', {}, _('策略路由状态')), this.refs.kpiRouteBadge ],
+			this.refs.kpiRouteVal, this.refs.kpiRouteSub);
+
+		this.refs.kpiSetBadge = E('span');
+		this.refs.kpiSetVal   = E('div', { 'class': 'pb-kpi-val' }, '-');
+		this.refs.kpiSetSub   = E('div', { 'class': 'pb-kpi-sub' }, '-');
+		this.refs.kpiSetCard  = kpiBox(COLORS.accent,
+			[ E('span', {}, _('直连集合一致性')), this.refs.kpiSetBadge ],
+			this.refs.kpiSetVal, this.refs.kpiSetSub);
+
+		this.refs.kpiFastBadge = E('span');
+		this.refs.kpiFastVal   = E('div', { 'class': 'pb-kpi-val' }, '-');
+		this.refs.kpiFastSub   = E('div', { 'class': 'pb-kpi-sub' }, '-');
+		this.refs.kpiFastBar   = E('div', { 'class': 'pb-bar-fill' });
+		this.refs.kpiFastCard  = kpiBox(COLORS.accent,
+			[ E('span', {}, _('双态快路径命中')), this.refs.kpiFastBadge ],
+			this.refs.kpiFastVal, this.refs.kpiFastSub,
+			E('div', { 'class': 'pb-bar' }, [ this.refs.kpiFastBar ]));
+
+		this.refs.kpiHwBadge = E('span');
+		this.refs.kpiHwVal   = E('div', { 'class': 'pb-kpi-val', 'style': 'font-size:17px' }, '-');
+		this.refs.kpiHwSub   = E('div', { 'class': 'pb-kpi-sub' }, '-');
+		this.refs.kpiHwCard  = kpiBox(COLORS.ok,
+			[ E('span', {}, _('加速引擎与兜底')), this.refs.kpiHwBadge ],
+			this.refs.kpiHwVal, this.refs.kpiHwSub);
+
+		var kpiGrid = E('div', { 'class': 'pb-kpi-grid' }, [
+			this.refs.kpiRouteCard,
+			this.refs.kpiSetCard,
+			this.refs.kpiFastCard,
+			this.refs.kpiHwCard
+		]);
+
+		/* ---- 3. ssrplus 风格「连通与选路快检」 ---- */
+		this.refs.chkPeerRes   = E('div', { 'class': 'pb-check-res' }, _('点击右侧按钮现场检测旁路由 ARP'));
+		this.refs.chkProxyRes  = E('div', { 'class': 'pb-check-res' }, _('检测 8.8.8.8 是否命中代理路由'));
+		this.refs.chkDirectRes = E('div', { 'class': 'pb-check-res' }, _('检测 114.114.114.114 是否直连'));
+
+		var checkCard = card(_('连通与选路快检'), [
+			E('button', {
+				'type': 'button',
+				'class': 'btn cbi-button pb-ghost pb-card-tool',
+				'click': ui.createHandlerFn(this, 'handleCheckAll')
+			}, _('一键全部检测')),
+			E('div', { 'class': 'pb-check-grid' }, [
+				E('div', { 'class': 'pb-check-item' }, [
+					E('div', { 'class': 'pb-check-info' }, [
+						E('div', { 'class': 'pb-check-name' }, _('旁路由 ARP (%s)').format(cfg.next_hop || '-')),
+						this.refs.chkPeerRes
+					]),
+					E('button', {
+						'type': 'button',
+						'class': 'btn cbi-button pb-mini-btn',
+						'click': ui.createHandlerFn(this, 'handleCheckPeer')
+					}, _('检测'))
+				]),
+				E('div', { 'class': 'pb-check-item' }, [
+					E('div', { 'class': 'pb-check-info' }, [
+						E('div', { 'class': 'pb-check-name' }, _('境外选路 (8.8.8.8)')),
+						this.refs.chkProxyRes
+					]),
+					E('button', {
+						'type': 'button',
+						'class': 'btn cbi-button pb-mini-btn',
+						'click': ui.createHandlerFn(this, function() {
+							return self.runLookupCheck('8.8.8.8', self.refs.chkProxyRes, 'proxy');
+						})
+					}, _('检测'))
+				]),
+				E('div', { 'class': 'pb-check-item' }, [
+					E('div', { 'class': 'pb-check-info' }, [
+						E('div', { 'class': 'pb-check-name' }, _('国内直连 (114.114.114.114)')),
+						this.refs.chkDirectRes
+					]),
+					E('button', {
+						'type': 'button',
+						'class': 'btn cbi-button pb-mini-btn',
+						'click': ui.createHandlerFn(this, function() {
+							return self.runLookupCheck('114.114.114.114', self.refs.chkDirectRes, 'direct_cn');
+						})
+					}, _('检测'))
+				])
+			])
+		]);
+
+		/* ---- 4. 双列紧凑详情卡 ---- */
 		var updateCell = E('span');
-		this.refs.updateCell = updateCell;
-
-		var stateCard = card(_('运行状态'), table([
-			row(_('分流开关'), [
-				E('span', { 'id': 'pl-enabled' },
-					cfg.enabled == 1 ? badge(_('已启用'), 'ok') : badge(_('已停用'), 'idle')),
-				E('span', { 'class': 'pb-muted', 'style': 'margin-left:8px' },
-					_('兜底：%s · 跳过 offload：%s · 绕过 DNS 劫持：%s').format(
-						cfg.guard == 1 ? _('开') : _('关'),
-						cfg.bypass_offload == 1 ? _('开') : _('关'),
-						cfg.bypass_dns_redirect == 1 ? _('开') : _('关')))
-			]),
-			row(_('上次更新结果'), updateCell),
-			row(_('直连地址条目'), [
-				E('strong', { 'id': 'pl-file' }, fmtNum(rt.file_entries)),
-				E('span', { 'class': 'pb-muted' }, _(' 条（CN + 保留段 + 白名单，正向直连集合）'))
-			]),
-			row(_('规则源'), E('code', { 'style': 'word-break:break-all' }, cfg.src_url || '-')),
-			row(_('走代理的源地址'), E('code', { 'style': 'word-break:break-all' },
-				(cfg.src_addrs || '-').split(' ').join(', '))),
-			row(_('旁路由'), [
-				E('code', {}, cfg.next_hop || '-'),
-				E('span', { 'class': 'pb-muted' }, ' / ' + (cfg.dae_mac || '-')),
-				E('span', { 'class': 'pb-muted' }, ' via ' + (cfg.lan_dev || '-'))
-			]),
-			row(_('定时更新'), cron.installed == 1
-				? E('code', {}, cron.line)
-				: badge(_('未安装'), 'warn')),
-			row(_('开机自启'), cron.service_enabled == 1
-				? badge(_('已启用'), 'ok')
-				: badge(_('未启用'), 'warn'))
-		]));
-
 		this.refs.updateCell = updateCell;
 		this._applyLastRun(updateCell, last);
 
-		/* ---- 数据一致性 ---- */
-		this.refs.consistent = E('span');
-		this.refs.kernel = E('span');
+		var leftCard = card(_('运行配置与规则源'), table([
+			row(_('功能开关'), E('div', { 'class': 'pb-actions', 'style': 'gap:5px' }, [
+				cfg.enabled == 1 ? badge(_('分流：开'), 'ok') : badge(_('分流：关'), 'idle'),
+				cfg.guard == 1 ? badge(_('循环兜底：开'), 'ok') : badge(_('循环兜底：关'), 'idle'),
+				cfg.bypass_offload == 1 ? badge(_('跳过 offload：开'), 'accent') : badge(_('跳过 offload：关'), 'warn'),
+				cfg.bypass_dns_redirect == 1 ? badge(_('绕过 DNS 劫持：开'), 'accent') : badge(_('绕过 DNS 劫持：关'), 'idle')
+			])),
+			row(_('走代理的源地址'), pb.chips(cfg.src_addrs)),
+			row(_('旁路由'), [
+				E('code', {}, cfg.next_hop || '-'),
+				E('span', { 'class': 'pb-muted' }, ' / '),
+				E('code', {}, cfg.dae_mac || '-'),
+				E('span', { 'class': 'pb-muted' }, ' via ' + (cfg.lan_dev || '-'))
+			]),
+			row(_('直连集合'), [
+				E('code', {}, cfg.set_dst || '-'),
+				' ',
+				rt.set_loaded == 1 ? badge(_('已装载'), 'ok') : badge(_('未装载'), 'err'),
+				' ',
+				rt.src_hash == 1 ? badge(_('源集合 O(1) 哈希'), 'accent') : badge(_('源集合区间模式'), 'idle')
+			]),
+			row(_('规则源'), E('code', { 'style': 'word-break:break-all' }, cfg.src_url || '-')),
+			row(_('上次更新'), updateCell),
+			row(_('定时与自启'), [
+				cron.installed == 1 ? E('code', {}, cron.line) : badge(_('定时未装'), 'warn'),
+				' ',
+				cron.service_enabled == 1 ? badge(_('开机自启'), 'ok') : badge(_('未自启'), 'warn')
+			])
+		]));
+
 		this.refs.consistIcon = E('span');
+		this.refs.guardHint   = E('span');
 
 		var expectRules = (cfg.enabled != 1) ? 0 : (cfg.guard == 1 ? 4 : 2);
 		var rulesOk = (cfg.enabled != 1) || (rt.jump_ok == 1 && rt.rules >= expectRules);
 
-		var consistCard = card(_('数据一致性'), table([
+		var rightBody = [ table([
 			row(_('文件 vs 内核'), [
 				this.refs.consistIcon,
-				E('span', { 'style': 'margin-left:8px' },
-					_('生成文件 ')),
+				E('span', { 'style': 'margin-left:6px' }, _('文件 ')),
 				E('strong', { 'id': 'pl-fe' }, fmtNum(rt.file_entries)),
-				E('span', {}, _(' 条 / 内核 ')),
+				E('span', {}, _(' / 内核 ')),
 				E('strong', { 'id': 'pl-kc' }, fmtNum(rt.kernel_entries)),
-				E('span', {}, _(' 条'))
-			]),
-			row(_('include 文件'), [
-				E('code', {}, (rt.include_exists == 1) ? _('存在') : _('不存在')),
-				E('span', { 'class': 'pb-muted' }, ' / %s / %s'.format(
-					fmtBytes(rt.include_bytes), _('%d 行').format(rt.include_lines || 0)))
-			]),
-			row(_('nft 直连集合'), [
-				E('code', {}, cfg.set_dst || '-'),
-				E('span', { 'class': 'pb-muted' },
-					rt.set_loaded == 1 ? _(' 已装载') : _(' 未装载'))
+				E('span', { 'class': 'pb-muted' }, ' (%s)'.format(fmtBytes(rt.include_bytes)))
 			]),
 			row(_('子链规则'), [
-				E('span', { 'id': 'pl-rules' }, fmtNum(rt.rules)),
+				E('strong', { 'id': 'pl-rules' }, fmtNum(rt.rules)),
 				E('span', { 'class': 'pb-muted' },
-					_(' 条（入口 jump：%s，期望 ≥ %d 条：ct mark 快路径 + 首包打标 + 兜底）')
-						.format(rt.jump_ok == 1 ? _('正常') : _('缺失'), expectRules)),
+					_(' 条 · jump=%s').format(rt.jump_ok == 1 ? _('正常') : _('缺失'))),
 				' ',
 				rulesOk ? badge(_('正常'), 'ok') : badge(_('异常'), 'err')
-			])
-		]));
-
-		/* ---- 计数与旁路由健康 ---- */
-		this.refs.markPk = E('span');
-		this.refs.guardPk = E('span');
-		this.refs.guardHint = E('span');
-
-		var counterBody = [ table([
-			row(_('打标命中'), [
+			]),
+			row(_('代理打标命中'), [
 				E('strong', { 'id': 'pl-mpk' }, fmtNum(ctr.mark_packets)),
 				E('span', { 'class': 'pb-muted', 'id': 'pl-mbytes' }, ' ' + _('包 / %s').format(fmtBytes(ctr.mark_bytes))),
-				E('span', { 'class': 'pb-muted', 'id': 'pl-fpk', 'style': 'margin-left:8px' },
-					_('（其中 ct mark 快路径 %s 包）').format(fmtNum(ctr.fast_packets)))
+				E('div', { 'class': 'pb-muted', 'id': 'pl-fpk', 'style': 'font-size:11.5px' },
+					_('其中 ct mark 快路径 %s 包').format(fmtNum(ctr.fast_packets)))
 			]),
 			row(_('直连态快路径'), [
 				E('strong', { 'id': 'pl-dpk' }, fmtNum(ctr.direct_fast_packets)),
-				E('span', { 'class': 'pb-muted', 'id': 'pl-dbytes' }, ' ' + _('包 / %s（未卸载国内 UDP/短连接免查大集合）').format(fmtBytes(ctr.direct_fast_bytes)))
+				E('span', { 'class': 'pb-muted', 'id': 'pl-dbytes' }, ' ' + _('包 / %s').format(fmtBytes(ctr.direct_fast_bytes))),
+				E('div', { 'class': 'pb-muted', 'style': 'font-size:11.5px' },
+					_('未卸载国内 UDP/游戏/语音免查 4,400 条红黑树'))
 			]),
 			row(_('循环兜底丢弃'), [
 				E('strong', { 'id': 'pl-gpk' }, fmtNum(ctr.guard_packets)),
@@ -236,84 +371,183 @@ return view.extend({
 				E('code', {}, nb.mac || _('无 ARP 表项')),
 				E('span', { 'class': 'pb-muted' }, ' ' + (nb.state || '')),
 				' ',
-				nb.match == 1 ? badge(_('与配置一致'), 'ok') : badge(_('与配置不一致'), 'warn')
+				nb.match == 1 ? badge(_('一致'), 'ok') : badge(_('不一致'), 'warn')
 			]),
 			row(_('路由层'), [
-				E('span', { 'class': 'pb-muted' }, _('ip rule ')),
 				E('code', { 'style': 'word-break:break-all' },
-					(rt.rule_ok == 1) ? (st.route && st.route.rule) || '-' : _('缺失（pref %s）').format(cfg.pref)),
-				E('br'),
-				E('span', { 'class': 'pb-muted' }, _('表 %s：').format(cfg.table_id)),
-				E('code', { 'style': 'word-break:break-all' }, (st.route && st.route['default']) || '-')
+					(rt.rule_ok == 1) ? ((st.route && st.route.rule) || '-') : _('ip rule 缺失（pref %s）').format(cfg.pref)),
+				E('div', { 'style': 'margin-top:3px' }, [
+					E('span', { 'class': 'pb-muted' }, _('表 %s：').format(cfg.table_id)),
+					E('code', { 'style': 'word-break:break-all' }, (st.route && st.route['default']) || '-')
+				])
 			])
 		]) ];
 
 		if (rt.offload) {
 			var eng = rt.offload_detail || (rt.offload == 'hw' ? _('硬件加速') : _('软件加速'));
 			var offloadNote = (cfg.bypass_offload == 1)
-				? _('硬件/软件加速已开启（%s），且已对策略流启用「跳过 flow offload」：打标流计数器反映真实流量，国内直连与旁路由 WAN 出站隧道仍完整享有硬件加速。').format(eng)
-				: _('硬件/软件加速已开启（%s）：被卸载的包不经过 nft 规则链，上面的命中数只含未卸载的部分；同 LAN 单臂拓扑建议在高级设置中开启「策略流跳过 flow offload」。').format(eng);
+				? _('加速引擎 %s 运行中：已对策略流双向跳过 flowtable，计数精准且避免单臂卡死；国内直连与旁路由 WAN 出站隧道仍满血硬件加速。').format(eng)
+				: _('加速引擎 %s 运行中：被卸载连接绕过 nft 计数器；同 LAN 单臂拓扑建议在高级设置开启「策略流跳过 flow offload」。').format(eng);
 
-			counterBody.push(E('p', {
+			rightBody.push(E('div', {
 				'class': 'pb-muted',
-				'style': 'margin:10px 0 0;font-size:12px;line-height:1.65'
+				'style': 'margin-top:10px;padding-top:8px;border-top:1px solid rgba(127,127,127,.08);font-size:11.5px;line-height:1.55'
 			}, offloadNote));
 		}
 
-		var counterCard = card(_('计数与旁路由健康'), counterBody);
+		var rightCard = card(_('流量计数与路由健康'), rightBody);
 
-		/* ---- 自检 ---- */
-		// 先放占位，页面立刻可见；真正的自检在 return 之前挂一个异步调用
-		this.refs.verifyBox = E('div', {}, E('em', {},
-			_('正在自检…（只读检查，不影响分流）')));
+		var detailGrid = E('div', { 'class': 'pb-grid-2' }, [
+			leftCard,
+			rightCard
+		]);
 
-		var verifyCard = card(_('自检'), [
-			E('div', { 'class': 'pb-actions', 'style': 'margin-bottom:10px' }, [
-				E('button', {
-					'type': 'button',
-					'class': 'btn cbi-button cbi-button-action',
-					'click': L.bind(this.handleVerify, this)
-				}, _('重新自检')),
-				E('span', { 'class': 'pb-muted', 'style': 'font-size:12px' },
-					_('共 9 组检查项；FAIL 会置顶显示'))
-			]),
+		/* ---- 5. 自检面板 ---- */
+		this.refs.verifyBox = E('div', {}, E('em', { 'class': 'pb-muted' },
+			_('正在执行 9 组只读自检…')));
+
+		var verifyCard = card(_('系统自检（9 组只读检查）'), [
+			E('button', {
+				'type': 'button',
+				'class': 'btn cbi-button pb-ghost pb-card-tool',
+				'click': L.bind(this.handleVerify, this)
+			}, _('重新自检')),
 			this.refs.verifyBox
 		]);
 
-		/* ---- 底部说明 ---- */
-		var footer = E('div', { 'class': 'cbi-section' }, [
-			E('p', { 'class': 'pb-muted', 'style': 'font-size:12px' }, [
-				_('本页只读。分流逻辑全部在 '),
-				E('code', {}, '/usr/share/pbr-lite/'),
-				_(' 下的脚本里，脱离 LuCI 也能独立工作；界面只是它的一个视图。')
-			])
+		/* ---- 6. 底部说明 ---- */
+		var footer = E('div', { 'class': 'pb-muted', 'style': 'font-size:11.5px;margin-top:6px' }, [
+			_('分流逻辑全部由 '),
+			E('code', {}, '/usr/share/pbr-lite/'),
+			_(' 独立驱动，脱离 LuCI 照常工作；数据每 15 秒无感局部刷新。')
 		]);
 
 		this.applyStatus(st);
 
-		/* 5 秒轮询：只改数字，不重绘整页，避免输入焦点丢失 */
+		if (st.job && st.job.active)
+			this.panel.render(st.job);
+
 		poll.add(L.bind(function() {
 			return callStatus().then(L.bind(this.applyStatus, this))
-				.catch(function() { /* fw4 reload 期间可能短暂失败，容忍一次 */ });
+				.catch(function() { /* fw4 reload 期间容忍单次失败 */ });
 		}, this), 15);
 
-		/* 自检异步跑：不 await，页面先出来，结果到了再填卡片。
-		   放在 setTimeout 里是为了让首次 paint 先发生（否则这里同步发起 RPC，
-		   虽然也不阻塞渲染，但会和页面初始化的其它请求抢一个连接）。 */
 		setTimeout(L.bind(function() {
-			this.handleVerify(null).catch(function() { /* handleVerify 自己会渲染错误 */ });
+			this.handleVerify(null).catch(function() { });
 		}, this), 0);
 
 		return E('div', { 'class': 'cbi-map pbrlite' }, [
-			E('h2', {}, _('PBR Lite 策略路由')),
-			E('div', { 'class': 'cbi-map-descr' },
-				_('命中的源地址访问非中国 IP 时打标送旁路由，其余流量直连。')),
-			this.refs.banner,
-			stateCard,
-			consistCard,
-			counterCard,
+			this.refs.hero,
+			this.panel.node,
+			kpiGrid,
+			checkCard,
+			detailGrid,
 			verifyCard,
 			footer
+		]);
+	},
+
+	/* ------------------------------------------------------------ 快捷操作与快检 */
+	handleRefresh: function() {
+		return callStatus().then(L.bind(this.applyStatus, this));
+	},
+
+	handleQuickRebuild: function() {
+		var self = this;
+
+		return callUpdate(1).then(function(res) {
+			if (!res || res.ok !== true) {
+				pb.showError(_('启动重建失败'), (res && res.error) || _('未知错误'));
+				return;
+			}
+
+			self.panel.render(res.job || {});
+
+			return pb.watchJob(function(job) {
+				self.panel.render(job);
+			}, function(job) {
+				if (job.active)
+					return;
+
+				return callStatus().then(L.bind(self.applyStatus, self));
+			});
+		});
+	},
+
+	handleCheckPeer: function() {
+		var box = this.refs.chkPeerRes;
+		var cfg = (this.status && this.status.config) || {};
+		var ip = cfg.next_hop || '';
+
+		if (!ip) {
+			box.className = 'pb-check-res pb-err';
+			box.textContent = _('未配置旁路由地址');
+			return Promise.resolve();
+		}
+
+		box.className = 'pb-check-res pb-muted';
+		box.textContent = _('探测中…');
+
+		return callDetect(ip).then(function(r) {
+			if (!r || r.ok !== true) {
+				box.className = 'pb-check-res pb-err';
+				box.textContent = _('失败：%s').format((r && r.error) || _('未知错误'));
+				return;
+			}
+			if (!r.mac) {
+				box.className = 'pb-check-res pb-err';
+				box.textContent = _('不可达（无 ARP 响应）');
+				return;
+			}
+			if (r.on_lan === 0) {
+				box.className = 'pb-check-res pb-warn';
+				box.textContent = _('不在 LAN 接口上 (%s)').format(r.dev || '?');
+				return;
+			}
+
+			var match = cfg.dae_mac && r.mac.toLowerCase() === cfg.dae_mac.toLowerCase();
+
+			box.className = 'pb-check-res ' + (match ? 'pb-ok' : 'pb-warn');
+			box.textContent = _('%s · %s (%s)').format(
+				match ? _('可达且 MAC 一致') : _('可达但 MAC 不一致'),
+				r.mac, r.state || 'OK');
+		}).catch(function(e) {
+			box.className = 'pb-check-res pb-err';
+			box.textContent = _('异常：%s').format(e && e.message ? e.message : e);
+		});
+	},
+
+	runLookupCheck: function(ip, box, expectVerdict) {
+		box.className = 'pb-check-res pb-muted';
+		box.textContent = _('查询中…');
+
+		return callLookup(ip).then(function(r) {
+			if (!r || r.ok === false) {
+				box.className = 'pb-check-res pb-err';
+				box.textContent = _('失败：%s').format((r && r.error) || _('未知错误'));
+				return;
+			}
+
+			var ok = (r.verdict === expectVerdict);
+			var via = (r.route || '').replace(/\s+src\s+\S+.*/, '').replace(/^\S+\s+/, '').trim();
+			var label = (r.verdict === 'proxy') ? _('走旁路由') :
+			            (r.verdict === 'direct_cn') ? _('中国直连') :
+			            (r.verdict === 'direct_whitelist') ? _('白名单直连') :
+			            (r.verdict === 'direct_reserved') ? _('保留段直连') : r.verdict;
+
+			box.className = 'pb-check-res ' + (ok ? 'pb-ok' : 'pb-warn');
+			box.textContent = via ? _('%s → %s').format(label, via) : label;
+		}).catch(function(e) {
+			box.className = 'pb-check-res pb-err';
+			box.textContent = _('异常：%s').format(e && e.message ? e.message : e);
+		});
+	},
+
+	handleCheckAll: function() {
+		return Promise.all([
+			this.handleCheckPeer(),
+			this.runLookupCheck('8.8.8.8', this.refs.chkProxyRes, 'proxy'),
+			this.runLookupCheck('114.114.114.114', this.refs.chkDirectRes, 'direct_cn')
 		]);
 	},
 
@@ -330,82 +564,148 @@ return view.extend({
 		           (last.result == 'rolled_back') ? 'warn' : 'err';
 
 		node.appendChild(badge(pb.resultText(last.result), kind));
-		node.appendChild(E('span', { 'class': 'pb-muted', 'style': 'margin-left:8px' },
-			'%s（%s，耗时 %ss）'.format(fmtTime(last.ts), sinceText(last.ts), last.duration_s || 0)));
+		node.appendChild(E('span', { 'class': 'pb-muted', 'style': 'margin-left:6px' },
+			'%s（%s，%ss）'.format(fmtTime(last.ts), sinceText(last.ts), last.duration_s || 0)));
 
-		// 后端已经用 message 说明了本次做了什么（例如「内容无变化」），
-		// 这里别再补一句同样的话 —— 之前两处并列，看着像重复渲染。
 		if (last.message)
-			node.appendChild(E('div', { 'class': 'pb-muted', 'style': 'font-size:12px' }, last.message));
+			node.appendChild(E('div', { 'class': 'pb-muted', 'style': 'font-size:11.5px;margin-top:2px' }, last.message));
 	},
 
 	applyStatus: function(st) {
 		if (!st || st.ok === false)
 			return;
 
+		this.status = st;
+
 		var cfg = st.config || {};
 		var rt = st.runtime || {};
 		var ctr = st.counters || {};
+		var nb = st.neigh || {};
+		var expectRules = (cfg.guard == 1) ? 4 : 2;
+		var srcCount = String(cfg.src_addrs || '').trim().split(/\s+/).filter(function(x) { return x !== ''; }).length;
 
-		/* 顶部横幅 */
-		var b = this.refs.banner;
-		if (b) {
-			b.textContent = '';
+		/* ---- Hero 状态 ---- */
+		var kind, title, sub;
 
-			var kind, msg;
-
-			var expectRules = (cfg.guard == 1) ? 4 : 2;
-
-			if (cfg.enabled != 1) {
-				kind = 'idle'; msg = _('分流已停用：规则没有下发，所有流量直连。');
-			}
-			else if (rt.include_exists != 1) {
-				kind = 'err'; msg = _('生成的 include 不存在：还没跑过更新，当前没有任何分流规则。');
-			}
-			else if (rt.consistent != 1) {
-				kind = 'err'; msg = _('文件与内核不一致：内核 %s 条，文件 %s 条。规则可能没装载成功，点下方「重新自检」定位。')
-					.format(fmtNum(rt.kernel_entries), fmtNum(rt.file_entries));
-			}
-			else if (rt.jump_ok != 1 || rt.rules < expectRules) {
-				kind = 'warn'; msg = _('子链规则不完整（入口 jump=%s，规则 %s 条，期望 ≥ %d 条）：请点下方「重新自检」定位。')
-					.format(rt.jump_ok == 1 ? _('正常') : _('缺失'), rt.rules, expectRules);
-			}
-			else {
-				kind = 'ok'; msg = _('运行中：%s 条直连段已装载，命中源地址访问非直连 IP 送 %s。')
-					.format(fmtNum(rt.kernel_entries), cfg.next_hop || '');
-			}
-
-			b.appendChild(pb.banner(kind, msg));
+		if (cfg.enabled != 1) {
+			kind = 'idle';
+			title = _('PBR Lite 已停用');
+			sub = _('分流规则未下发，全部流量按主路由默认表直连。');
+		}
+		else if (rt.include_exists != 1) {
+			kind = 'err';
+			title = _('PBR Lite 未生成规则');
+			sub = _('生成的 include 不存在，请点击右侧「重建规则」初始化。');
+		}
+		else if (rt.consistent != 1) {
+			kind = 'err';
+			title = _('PBR Lite 数据不一致');
+			sub = _('内核 %s 条与文件 %s 条不符，请点下方「重新自检」定位。')
+				.format(fmtNum(rt.kernel_entries), fmtNum(rt.file_entries));
+		}
+		else if (rt.jump_ok != 1 || rt.rules < expectRules) {
+			kind = 'warn';
+			title = _('PBR Lite 规则不完整');
+			sub = _('子链规则 %s 条（期望 ≥ %d 条，入口 jump=%s）。')
+				.format(rt.rules, expectRules, rt.jump_ok == 1 ? _('正常') : _('缺失'));
+		}
+		else {
+			kind = 'ok';
+			title = _('PBR Lite 运行中');
+			sub = _('%s 台设备已纳管 · %s 条直连段生效中 · 境外流量送旁路由 %s')
+				.format(srcCount, fmtNum(rt.kernel_entries), cfg.next_hop || '-');
 		}
 
-		var setText = function(ref, txt) {
-			if (ref)
-				ref.textContent = txt;
-		};
+		if (this.refs.hero)
+			this.refs.hero.style.setProperty('--pb-c', COLORS[kind] || COLORS.idle);
 
-		setText(this.refs.kernel, fmtNum(rt.kernel_entries));
-		setText(this.refs.markPk, fmtNum(ctr.mark_packets));
-		setText(this.refs.guardPk, fmtNum(ctr.guard_packets));
+		if (this.refs.heroPulse)
+			this.refs.heroPulse.className = 'pb-pulse' + (kind === 'ok' ? ' is-live' : '');
 
+		if (this.refs.heroTitle)
+			this.refs.heroTitle.textContent = title;
+
+		if (this.refs.heroSub)
+			this.refs.heroSub.textContent = sub;
+
+		if (this.refs.heroTags) {
+			this.refs.heroTags.textContent = '';
+			if (st.version)
+				this.refs.heroTags.appendChild(badge('v' + st.version, 'accent'));
+			if (rt.src_hash == 1)
+				this.refs.heroTags.appendChild(badge('O(1) Hash', 'accent'));
+			if (rt.offload_detail)
+				this.refs.heroTags.appendChild(badge(rt.offload_detail, 'ok'));
+		}
+
+		/* ---- KPI 1：策略路由状态 ---- */
+		var k1Color = (cfg.enabled != 1) ? COLORS.idle : (nb.match == 1 && rt.rule_ok == 1 ? COLORS.ok : COLORS.warn);
+		this.refs.kpiRouteCard.style.setProperty('--pb-c', k1Color);
+		this.refs.kpiRouteBadge.textContent = '';
+		this.refs.kpiRouteBadge.appendChild(
+			cfg.enabled == 1 ? badge(_('已启用'), 'ok') : badge(_('已停用'), 'idle'));
+		this.refs.kpiRouteVal.textContent = _('%d 台设备').format(srcCount);
+		this.refs.kpiRouteSub.textContent = _('旁路由 %s · ARP %s')
+			.format(cfg.next_hop || '-', nb.match == 1 ? _('一致') : _('待核对'));
+
+		/* ---- KPI 2：直连集合一致性 ---- */
+		var k2Color = (rt.consistent == 1) ? COLORS.accent : COLORS.err;
+		this.refs.kpiSetCard.style.setProperty('--pb-c', k2Color);
+		this.refs.kpiSetBadge.textContent = '';
+		this.refs.kpiSetBadge.appendChild(
+			rt.consistent == 1 ? badge(_('精确一致'), 'ok') : badge(_('不一致'), 'err'));
+		this.refs.kpiSetVal.textContent = fmtNum(rt.kernel_entries);
+		this.refs.kpiSetSub.textContent = _('文件 %s 条 · %s · %s')
+			.format(fmtNum(rt.file_entries), fmtBytes(rt.include_bytes),
+				rt.src_hash == 1 ? _('O(1) 哈希') : _('区间模式'));
+
+		/* ---- KPI 3：双态快路径命中 ---- */
+		var mp = +ctr.mark_packets || 0;
+		var fp = +ctr.fast_packets || 0;
+		var dp = +ctr.direct_fast_packets || 0;
+		var totalTracked = mp + dp;
+		var fastTotal = fp + dp;
+		var pct = totalTracked > 0 ? Math.min(100, (fastTotal * 100 / totalTracked)) : 0;
+
+		this.refs.kpiFastBadge.textContent = '';
+		this.refs.kpiFastBadge.appendChild(badge(_('双态 ct mark'), 'accent'));
+		this.refs.kpiFastVal.textContent = totalTracked > 0 ? '%.1f%%'.format(pct) : _('待机');
+		this.refs.kpiFastSub.textContent = _('代理 %s 包 · 直连态 %s 包（免查红黑树）')
+			.format(fmtNum(fp), fmtNum(dp));
+		this.refs.kpiFastBar.style.width = (totalTracked > 0 ? pct.toFixed(1) : '0') + '%';
+
+		/* ---- KPI 4：硬件加速与兜底 ---- */
+		var gp = +ctr.guard_packets || 0;
+		var k4Color = (gp > 0) ? COLORS.warn : (rt.offload ? COLORS.ok : COLORS.idle);
+		this.refs.kpiHwCard.style.setProperty('--pb-c', k4Color);
+		this.refs.kpiHwBadge.textContent = '';
+		this.refs.kpiHwBadge.appendChild(
+			gp > 0 ? badge(_('兜底 %s').format(fmtNum(gp)), 'warn') : badge(_('兜底 0 丢包'), 'ok'));
+		this.refs.kpiHwVal.textContent = rt.offload_detail || (rt.offload ? _('已开启') : _('软件路由'));
+		this.refs.kpiHwSub.textContent = (cfg.bypass_offload == 1)
+			? _('策略流跳过 offload · 直连/出站满血加速')
+			: _('未跳过策略流 offload');
+
+		/* ---- 详情表数值刷新 ---- */
 		var fe = document.getElementById('pl-fe');
 		var kc = document.getElementById('pl-kc');
-		var mp = document.getElementById('pl-mpk');
-		var mb = document.getElementById('pl-mbytes');
-		var fp = document.getElementById('pl-fpk');
-		var dp = document.getElementById('pl-dpk');
-		var db = document.getElementById('pl-dbytes');
-		var gp = document.getElementById('pl-gpk');
-		var rl = document.getElementById('pl-rules');
+		var mpk = document.getElementById('pl-mpk');
+		var mby = document.getElementById('pl-mbytes');
+		var fpk = document.getElementById('pl-fpk');
+		var dpk = document.getElementById('pl-dpk');
+		var dby = document.getElementById('pl-dbytes');
+		var gpk = document.getElementById('pl-gpk');
+		var rl  = document.getElementById('pl-rules');
 
-		if (fe) fe.textContent = fmtNum(rt.file_entries);
-		if (kc) kc.textContent = fmtNum(rt.kernel_entries);
-		if (mp) mp.textContent = fmtNum(ctr.mark_packets);
-		if (mb) mb.textContent = ' ' + _('包 / %s').format(fmtBytes(ctr.mark_bytes));
-		if (fp) fp.textContent = _('（其中 ct mark 快路径 %s 包）').format(fmtNum(ctr.fast_packets));
-		if (dp) dp.textContent = fmtNum(ctr.direct_fast_packets);
-		if (db) db.textContent = ' ' + _('包 / %s（未卸载国内 UDP/短连接免查大集合）').format(fmtBytes(ctr.direct_fast_bytes));
-		if (gp) gp.textContent = fmtNum(ctr.guard_packets);
-		if (rl) rl.textContent = fmtNum(rt.rules);
+		if (fe)  fe.textContent  = fmtNum(rt.file_entries);
+		if (kc)  kc.textContent  = fmtNum(rt.kernel_entries);
+		if (mpk) mpk.textContent = fmtNum(mp);
+		if (mby) mby.textContent = ' ' + _('包 / %s').format(fmtBytes(ctr.mark_bytes));
+		if (fpk) fpk.textContent = _('其中 ct mark 快路径 %s 包').format(fmtNum(fp));
+		if (dpk) dpk.textContent = fmtNum(dp);
+		if (dby) dby.textContent = ' ' + _('包 / %s').format(fmtBytes(ctr.direct_fast_bytes));
+		if (gpk) gpk.textContent = fmtNum(gp);
+		if (rl)  rl.textContent  = fmtNum(rt.rules);
 
 		if (this.refs.consistIcon) {
 			this.refs.consistIcon.textContent = '';
@@ -416,10 +716,13 @@ return view.extend({
 		if (this.refs.guardHint) {
 			this.refs.guardHint.textContent = '';
 
-			if (+ctr.guard_packets > 0)
-				this.refs.guardHint.appendChild(E('span', { 'class': 'pb-muted', 'style': 'margin-left:8px' },
-					_('（非零说明旁路由把包原样转回来了）')));
+			if (gp > 0)
+				this.refs.guardHint.appendChild(E('span', { 'class': 'pb-muted', 'style': 'margin-left:6px' },
+					_('（少量 40B 为连接关闭后迟到尾包；持续暴涨需查旁路由规则）')));
 		}
+
+		if (this.refs.updateCell && st.state && st.state.last_run)
+			this._applyLastRun(this.refs.updateCell, st.state.last_run);
 	},
 
 	/* ------------------------------------------------------------ 自检结果 */
@@ -447,8 +750,8 @@ return view.extend({
 		]);
 
 		if (s.ok === true)
-			head.appendChild(E('span', { 'style': 'margin-left:10px', 'class': 'pb-ok' },
-				_('全部通过')));
+			head.appendChild(E('span', { 'style': 'margin-left:6px;font-size:12.5px;font-weight:600', 'class': 'pb-ok' },
+				_('全部检查项健康通过')));
 
 		var problems = items.filter(function(it) {
 			return it.status == 'fail' || it.status == 'warn';
@@ -457,7 +760,7 @@ return view.extend({
 		var box = E('div', {}, [ head ]);
 
 		if (problems.length) {
-			var list = E('ul', { 'style': 'margin:0;padding-left:20px' });
+			var list = E('ul', { 'style': 'margin:4px 0 0;padding-left:20px' });
 
 			for (var j = 0; j < problems.length && j < 30; j++) {
 				list.appendChild(E('li', {
@@ -470,13 +773,16 @@ return view.extend({
 			]));
 		}
 
+		var grid = E('div', { 'class': 'pb-verify-grid' });
+
 		for (var k = 0; k < order.length; k++) {
 			var name = order[k];
 			var list2 = groups[name];
 			var okCount = list2.filter(function(x) { return x.status == 'pass'; }).length;
+			var hasBad = okCount < list2.length;
 
-			var det = E('details', {}, [
-				E('summary', {},
+			var det = E('details', hasBad ? { 'open': 'open' } : {}, [
+				E('summary', { 'class': hasBad ? 'pb-warn' : '' },
 					'%s（%d/%d）'.format(name, okCount, list2.length)),
 				E('ul', {},
 					list2.map(function(x) {
@@ -487,8 +793,10 @@ return view.extend({
 					}))
 			]);
 
-			box.appendChild(det);
+			grid.appendChild(det);
 		}
+
+		box.appendChild(grid);
 
 		return box;
 	},
@@ -496,11 +804,8 @@ return view.extend({
 	handleVerify: function(ev) {
 		var box = this.refs.verifyBox;
 
-		// 按钮的 disabled / spinning 由 createHandlerFn 负责：它在调用本函数**之前**
-		// 就已经把按钮置灰了，返回后才恢复。这里再写 `if (btn.disabled) return`
-		// 会让点击永远提前返回（点了没反应，也不报错）。
 		box.textContent = '';
-		box.appendChild(E('em', {}, _('正在自检…（约 1~2 秒）')));
+		box.appendChild(E('em', { 'class': 'pb-muted' }, _('正在自检…（约 1 秒）')));
 
 		var fail = L.bind(function(err) {
 			box.textContent = '';

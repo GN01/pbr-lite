@@ -19,8 +19,7 @@ var OWN = [ 'mark', 'route', 'nft' ];
 
 return view.extend(pb.settingsPage({
 	title: _('高级设置'),
-	descr: _('这些是数据面的「约定值」。默认值对绝大多数场景都是对的，') +
-	       _('改之前请确认你知道它跟旁路由那边是怎么对上的；改错会导致分流静默失效。'),
+	descr: _('内核数据面参数，默认即适用绝大多数场景。'),
 
 	own: OWN,
 
@@ -29,15 +28,47 @@ return view.extend(pb.settingsPage({
 	// 改 mark.* 要手打 CONFIRM 才继续
 	confirmMark: true,
 
+	header: function(page) {
+		var st   = page.status || {};
+		var cfg  = st.config || {};
+		var rt   = st.runtime || {};
+		var live = page.live || {};
+
+		var warn = pb.banner('warn',
+			_('数据面约定值与旁路由及 fw4 强耦合；修改打标值需输入 CONFIRM 确认。'));
+
+		var items = [
+			pb.tag(_('当前生效参数'), '#5ea69b'),
+			E('span', { 'class': 'pb-muted' }, [
+				_('打标 '),
+				E('code', {}, (live.MARK_VALUE || cfg.mark_value || '0x010000') + ' / ' + (live.MARK_MASK || '0xff00ffff'))
+			]),
+			E('span', { 'class': 'pb-muted' }, [
+				_('路由 '),
+				E('code', {}, 'table ' + (cfg.table_id || '250') + ' (' + (cfg.table_name || 'pbrlite') + ') · pref ' + (live.PREF || '28000'))
+			]),
+			pb.tag(rt.offload_detail || _('软件转发'),
+				rt.offload_detail ? '#5ea69b' : '#607d8b'),
+			pb.tag(cfg.bypass_offload == 1 ? _('跳过 offload：开') : _('跳过 offload：关'),
+				cfg.bypass_offload == 1 ? '#2e7d32' : '#607d8b')
+		];
+
+		var strip = E('div', {
+			'class': 'pb-strip',
+			'style': '--pb-c:#5ea69b'
+		}, [
+			E('div', { 'class': 'pb-strip-items' }, items)
+		]);
+
+		return [ warn, strip ];
+	},
+
 	build: function(m, page) {
 		var s, o;
 
 		// ---------------- 打标
 		s = m.section(form.NamedSection, 'mark', 'mark', _('打标值'));
-		s.description = _('被分流的包会打上 mark，再由 ip rule 按 mark 送去路由表。') +
-			_('「保留掩码」里为 1 的位会被保留，为 0 的位被清空后写入打标值 —— ') +
-			_('所以打标值不能占用保留掩码里的位，否则一打标就被自己抹掉。') +
-			_('默认 0x010000 / 0xff00ffff 是给 dae 用的约定值，除非你清楚在做什么，不要改。');
+		s.description = _('打标值与保留掩码的位不可重叠，默认适配 dae。');
 
 		o = s.option(form.Value, 'value', _('打标值'));
 		o.default = '0x010000';
@@ -57,10 +88,7 @@ return view.extend(pb.settingsPage({
 
 		// ---------------- 路由层
 		s = m.section(form.NamedSection, 'route', 'route', _('路由层'));
-		s.description = _('打标流量按 ip rule 送进独立路由表，表里有一条指向旁路由的默认路由。') +
-			_('改这三项只会重装 ip rule 与路由表，1 秒内完成，不碰 nft。') +
-			_('优先级固定在 28000 附近是为了压过系统默认规则（32766/32767），') +
-			_('又给 OpenVPN/mwan 之类留出空档。');
+		s.description = _('仅重装 ip rule 与路由表，约 1 秒生效。');
 
 		o = s.option(form.Value, 'table_id', _('路由表号'));
 		o.default = '250';
@@ -84,13 +112,11 @@ return view.extend(pb.settingsPage({
 		o = s.option(form.Flag, 'bypass_offload', _('策略流跳过 flow offload'));
 		o.default = '1';
 		o.rmempty = false;
-		o.description = _('仅让已打标的策略路由连接跳过 fw4 flowtable 卸载，不影响国内直连与旁路由出站隧道满血吃 PPE/NSS 硬件加速。同 LAN 单臂拓扑建议开启（避免部分硬件加速版本缓存错误目的 MAC）；若旁路由使用独立网口/独立子网可关闭。');
+		o.description = _('仅打标连接跳过卸载，不影响国内直连吃硬件加速；同 LAN 单臂建议开启。');
 
 		// ---------------- nft 对象
 		s = m.section(form.NamedSection, 'nft', 'nft', _('nft 对象'));
-		s.description = _('集合名与 include 路径。改名后旧集合不会自动消失（fw4 reload 只复位链和规则，') +
-			_('不清 set 对象），这里会在应用成功后顺手清掉旧名字，删不掉会在进度日志里说明。') +
-			_('include 必须落在 fw4 的 ruleset-post 目录里，那里面的 *.nft 才会被装载。');
+		s.description = _('集合改名会自动清理旧集合；include 须在 ruleset-post 目录。');
 
 		o = s.option(form.Value, 'set_src', _('源集合名'));
 		o.default = 'pbrlite_src';

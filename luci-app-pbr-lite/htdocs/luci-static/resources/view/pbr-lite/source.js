@@ -9,12 +9,26 @@
 //
 // 规则源页：列表从哪来、什么时候更新、更新出问题时怎么退回去。
 //
-// 三个「立即操作」按钮都不是同步请求：它们只起一个后台 job，
-// 页面靠轮询 job_status 显示进度（一次更新 8~12 秒，同步等会撞超时）。
+// 「立即操作」和「回滚」按钮都不是同步请求：它们只起一个后台 job，
+// 页面靠轮询 job_status 显示进度（同步等会撞超时）。
 
 var callStatus   = rpc.declare({ object: 'pbr-lite', method: 'status' });
 var callUpdate   = rpc.declare({ object: 'pbr-lite', method: 'update', params: [ 'no_fetch' ] });
 var callRollback = rpc.declare({ object: 'pbr-lite', method: 'rollback', params: [ 'slot' ] });
+
+function kpiBox(accent, label, badgeNode, valNode, subNode) {
+	return E('div', {
+		'class': 'pb-kpi',
+		'style': '--pb-c:' + accent
+	}, [
+		E('div', { 'class': 'pb-kpi-label' }, [
+			E('span', {}, label),
+			badgeNode || ''
+		]),
+		E('div', { 'class': 'pb-kpi-val' }, valNode),
+		E('div', { 'class': 'pb-kpi-sub' }, subNode)
+	]);
+}
 
 return view.extend({
 	load: function() {
@@ -28,15 +42,13 @@ return view.extend({
 		this.panel = pb.jobPanel();
 
 		var m = new form.Map('pbr-lite', _('规则源'),
-			_('分流使用的是「正向直连集合」（中国 IPv4 + 内网保留段 + 直连白名单），命中即直连，未命中则走旁路由。') +
-			_('列表每天定时拉一次，拉完会做条目下限、漂移、正反抽查三道校验，任何一道不过就保留旧数据。'));
+			_('正向直连集合（中国 IPv4 + 保留段 + 白名单），命中直连，未命中走旁路由。'));
 		this.map = m;
 
 		var s, o;
 
 		s = m.section(form.NamedSection, 'source', 'source', _('列表来源'));
-		s.description = _('默认源 https://ispip.clang.cn/all_cn.txt 每天更新，格式是一行一条 CIDR。') +
-			_('换源要求格式一致（一行一条 a.b.c.d/nn），否则会被「非法行过多」挡下来。');
+		s.description = _('一行一条 IPv4 CIDR，每日定时更新并做下限 / 漂移 / 抽查校验。');
 
 		o = s.option(form.Value, 'url', _('列表地址'));
 		o.default = 'https://ispip.clang.cn/all_cn.txt';
@@ -50,43 +62,65 @@ return view.extend({
 		o.default = '2000';
 		o.rmempty = false;
 		o.datatype = 'range(100,1000000)';
-		o.description = _('合并后的直连集合少于这个条数就判失败（防止上游给了半截数据还照装）。');
+		o.description = _('少于此条数判失败并保留旧数据。');
 
 		o = s.option(form.Value, 'max_drift', _('漂移阈值（%）'));
 		o.default = '40';
 		o.rmempty = false;
 		o.datatype = 'range(1,100)';
-		o.description = _('与上一次相比条目数变化超过这个百分比就停下等人工确认') +
-			_('（确认无误可以用命令行 --force 跳过）。');
+		o.description = _('条目数变化超此比例中止更新（CLI 可用 --force 跳过）。');
 
-		this.statusBody = E('div', {});
-		var statusCard = pb.card(_('当前状态'), this.statusBody);
+		// 顶部 3 联 KPI 摘要宿主
+		this.kpiHost = E('div', {});
+
+		// 立即操作卡片（双行动项 + 标题右端刷新按钮）
+		var btnRefresh = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button pb-ghost pb-card-tool',
+			'click': ui.createHandlerFn(this, function() { return self.refresh(); })
+		}, _('刷新状态'));
+
+		var btnUpdate = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-apply pb-mini-btn',
+			'click': ui.createHandlerFn(this, function() { return self.runJob('update'); })
+		}, _('立即更新'));
+
+		var btnRebuild = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button pb-mini-btn',
+			'click': ui.createHandlerFn(this, function() { return self.runJob('rebuild'); })
+		}, _('只重建规则'));
+
+		var actionCard = pb.card(_('立即操作'), [
+			btnRefresh,
+			E('div', { 'class': 'pb-op-list' }, [
+				E('div', { 'class': 'pb-op-item' }, [
+					E('div', { 'class': 'pb-op-info' }, [
+						E('div', { 'class': 'pb-op-title' }, _('拉取上游列表并更新')),
+						E('div', { 'class': 'pb-op-desc' }, _('下载最新列表，校验通过后热切换。'))
+					]),
+					btnUpdate
+				]),
+				E('div', { 'class': 'pb-op-item' }, [
+					E('div', { 'class': 'pb-op-info' }, [
+						E('div', { 'class': 'pb-op-title' }, _('仅用本地缓存重建规则')),
+						E('div', { 'class': 'pb-op-desc' }, _('不联网，按本地缓存重合并并 reload fw4。'))
+					]),
+					btnRebuild
+				])
+			])
+		]);
 
 		this.backupBody = E('div', {});
 		var backupCard = pb.card(_('备份与回滚'), this.backupBody);
 
-		var btnUpdate = E('button', {
-			'class': 'btn cbi-button cbi-button-apply',
-			'click': ui.createHandlerFn(this, function() { return self.runJob('update'); })
-		}, _('立即更新（下载列表）'));
-
-		var btnRebuild = E('button', {
-			'class': 'btn cbi-button',
-			'style': 'margin-left:.5em',
-			'click': ui.createHandlerFn(this, function() { return self.runJob('rebuild'); })
-		}, _('只重建规则（不下载）'));
-
-		var actionCard = pb.card(_('立即操作'), [
-			E('p', { 'style': 'margin:0 0 .6em;font-size:92%;color:var(--pb-muted)' },
-				_('「只重建」用上一次缓存的 CN 列表重新合并直连集合，适合改过白名单或想强制刷新规则时用，') +
-				_('不依赖上游能不能连上。')),
-			E('div', {}, [ btnUpdate, btnRebuild ])
-		]);
+		var lowerGrid = E('div', { 'class': 'pb-grid-2' }, [ actionCard, backupCard ]);
 
 		return m.render().then(function(node) {
 			// 底部留白：主题的 cbi-page-actions 是固定条，页面到底时会把保存按钮压在下面
 			var wrap = E('div', { 'class': 'pbrlite', 'style': 'padding-bottom:5em' },
-				[ statusCard, node, actionCard, backupCard, self.panel.node ]);
+				[ self.kpiHost, node, lowerGrid, self.panel.node ]);
 
 			self.renderStatus();
 			self.renderBackups();
@@ -98,60 +132,72 @@ return view.extend({
 		});
 	},
 
-	// ---------------------------------------------------------------- 状态卡
+	// ---------------------------------------------------------------- 顶部 3 联 KPI
 	renderStatus: function() {
-		var self = this;
-		var st = this.status || {};
-		var rt = st.runtime || {};
-		var cfg = st.config || {};
+		var st   = this.status || {};
+		var rt   = st.runtime || {};
+		var cfg  = st.config || {};
 		var last = (st.state && st.state.last_run) ? st.state.last_run : null;
-		var body = this.statusBody;
+		var list = st.backups || [];
+		var host = this.kpiHost;
 
-		var rows = [];
-
-		rows.push([ _('地址集合条目'),
-			_('%s 条（文件 %s / 内核 %s）%s').format(
-				(rt.file_entries || 0).toLocaleString(), (rt.file_entries || 0).toLocaleString(),
-				(rt.kernel_entries || 0).toLocaleString(),
-				rt.consistent == 1 ? '' : _('  ⚠ 不一致')) ]);
-
-		rows.push([ _('include 文件'),
-			rt.include_exists
-				? _('%s / %s 行').format(pb.fmtBytes(rt.include_bytes), rt.include_lines)
-				: _('不存在（还没生成过）') ]);
-
-		rows.push([ _('直连白名单'), _('%s 条').format(cfg.direct_entries || 0) ]);
-
-		rows.push([ _('定时更新'),
-			st.cron && st.cron.installed
-				? E('code', {}, st.cron.line)
-				: E('span', { 'class': 'pb-warn' }, _('未安装（列表不会自动更新）')) ]);
-
-		rows.push([ _('最近一次更新'),
-			last
-				? _('%s（%s，%ss）').format(pb.fmtTime(last.ts), pb.resultText(last.result), last.duration_s || 0)
-				: _('还没有记录') ]);
-
-		if (st.state && st.state.dst_entries != null)
-			rows.push([ _('state 记录'), _('%s 条').format((st.state.dst_entries || 0).toLocaleString()) ]);
-
-		body.textContent = '';
+		host.textContent = '';
 
 		if (!st || st.ok === false) {
-			body.appendChild(E('div', { 'class': 'pb-err' },
+			host.appendChild(pb.banner('err',
 				_('读不到状态：%s').format((st && st.error) || _('status.sh 没有返回'))));
 			return;
 		}
 
-		// 刷新按钮浮在卡片标题行右端（.pb-card-tool 是绝对定位）：
-		// 它作用于整张表，放表格下方会让人以为只作用于最后一行；
-		// 放标题和表格之间则会撑出一条空白。
-		body.appendChild(E('button', {
-			'class': 'btn cbi-button pb-ghost pb-card-tool',
-			'click': ui.createHandlerFn(this, function() { return self.refresh(); })
-		}, _('刷新')));
+		// KPI 1：直连集合条目与一致性
+		var consistent = rt.consistent == 1;
+		var fileN = rt.file_entries || 0;
+		var kernN = rt.kernel_entries || 0;
+		var k1Sub = rt.include_exists
+			? _('文件 %s / 内核 %s · %s · %s 行').format(
+				fileN.toLocaleString(), kernN.toLocaleString(),
+				pb.fmtBytes(rt.include_bytes), (rt.include_lines || 0).toLocaleString())
+			: _('include 文件尚未生成');
 
-		body.appendChild(pb.kv(rows));
+		var k1 = kpiBox(
+			consistent ? '#5ea69b' : '#ef6c00',
+			_('直连集合条目'),
+			pb.tag(consistent ? _('精确一致') : _('文件与内核不一致'), consistent ? '#2e7d32' : '#ef6c00'),
+			fileN.toLocaleString(),
+			k1Sub
+		);
+
+		// KPI 2：最近一次更新
+		var lastRes = last ? last.result : '';
+		var lastColor = (lastRes == 'ok' || lastRes == 'nochange') ? '#2e7d32'
+			: lastRes ? '#c62828' : '#607d8b';
+		var cronOn = !!(st.cron && st.cron.installed);
+		var k2Sub = last
+			? _('%s · 耗时 %ds').format(pb.fmtTime(last.ts), last.duration_s || 0)
+			: _('还没有执行过更新任务');
+
+		var k2 = kpiBox(
+			lastColor,
+			_('最近一次更新'),
+			pb.tag(cronOn ? _('定时已装') : _('未装定时'), cronOn ? '#2e7d32' : '#ef6c00'),
+			last ? pb.resultText(lastRes) : _('无记录'),
+			k2Sub
+		);
+
+		// KPI 3：备份与定时计划
+		var k3Sub = cronOn
+			? [ E('code', {}, st.cron.line) ]
+			: _('未安装定时任务，列表不会自动更新');
+
+		var k3 = kpiBox(
+			'#5ea69b',
+			_('回滚槽位与白名单'),
+			pb.tag(_('白名单 %d 条').format(cfg.direct_entries || 0), '#5ea69b'),
+			_('%d 份备份').format(list.length),
+			k3Sub
+		);
+
+		host.appendChild(E('div', { 'class': 'pb-kpi-grid is-3' }, [ k1, k2, k3 ]));
 	},
 
 	// ---------------------------------------------------------------- 备份卡
@@ -163,36 +209,44 @@ return view.extend({
 		body.textContent = '';
 
 		if (!list.length) {
-			body.appendChild(E('div', { 'style': 'color:var(--pb-muted)' },
+			body.appendChild(E('div', { 'class': 'pb-muted', 'style': 'font-size:12.5px;line-height:1.6' },
 				_('还没有备份。每次成功重建规则时会把上一版 include 存下来，最多留 5 份。')));
 			return;
 		}
 
-		body.appendChild(E('p', { 'style': 'margin:0 0 .5em;font-size:92%;color:var(--pb-muted)' },
-			_('回滚只换 include 文件并 reload fw4，不动配置。第 1 份是最新的。')));
+		body.appendChild(E('p', { 'style': 'margin:0 0 8px;font-size:12px;color:var(--pb-muted)' },
+			_('仅替换 include 并 reload fw4，不动 UCI 配置（最多留 5 份）。')));
 
-		var tb = E('table', { 'class': 'table' });
-
-		tb.appendChild(E('tr', { 'class': 'tr table-titles' }, [
-			E('th', { 'class': 'th' }, _('序号')),
-			E('th', { 'class': 'th' }, _('时间')),
-			E('th', { 'class': 'th' }, _('大小')),
-			E('th', { 'class': 'th' }, '')
-		]));
+		var tbody = E('tbody', {});
 
 		list.forEach(function(b, i) {
-			tb.appendChild(E('tr', { 'class': 'tr' }, [
-				E('td', { 'class': 'td' }, i == 0 ? _('1（最新）') : String(i + 1)),
-				E('td', { 'class': 'td' }, pb.fmtTime(b.mtime)),
-				E('td', { 'class': 'td' }, pb.fmtBytes(b.bytes)),
-				E('td', { 'class': 'td' }, E('button', {
-					'class': 'btn cbi-button cbi-button-negative',
+			var slotNode = (i == 0)
+				? [ E('strong', {}, '1'), ' ', pb.tag(_('最新'), '#5ea69b') ]
+				: String(i + 1);
+
+			tbody.appendChild(E('tr', {}, [
+				E('td', {}, slotNode),
+				E('td', {}, pb.fmtTime(b.mtime)),
+				E('td', {}, pb.fmtBytes(b.bytes)),
+				E('td', { 'class': 'pb-col-act' }, E('button', {
+					'type': 'button',
+					'class': 'btn cbi-button cbi-button-negative pb-mini-btn',
 					'click': ui.createHandlerFn(self, function() {
 						return self.runJob('rollback', i + 1);
 					})
-				}, _('回滚到这一版')))
+				}, _('回滚')))
 			]));
 		});
+
+		var tb = E('table', { 'class': 'pb-table' }, [
+			E('thead', {}, E('tr', {}, [
+				E('th', {}, _('槽位')),
+				E('th', {}, _('备份时间')),
+				E('th', {}, _('大小')),
+				E('th', { 'class': 'pb-col-act' }, _('操作'))
+			])),
+			tbody
+		]);
 
 		body.appendChild(tb);
 	},

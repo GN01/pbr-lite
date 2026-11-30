@@ -19,11 +19,18 @@ var callBundle = rpc.declare({ object: 'pbr-lite', method: 'diag_bundle' });
 
 var VERDICT = {
 	proxy:            { text: '走旁路由', color: '#2563eb' },
-	direct_whitelist: { text: '直连（直连白名单）', color: '#16a34a' },
-	direct_reserved:  { text: '直连（内网/保留段）', color: '#16a34a' },
-	direct_cn:        { text: '直连（中国 IP）', color: '#16a34a' },
-	cn_unknown:       { text: '直连（中国 IP）', color: '#16a34a' }
+	direct_whitelist: { text: '直连（直连白名单）', color: '#2e7d32' },
+	direct_reserved:  { text: '直连（内网/保留段）', color: '#2e7d32' },
+	direct_cn:        { text: '直连（中国 IP）', color: '#2e7d32' },
+	cn_unknown:       { text: '直连（中国 IP）', color: '#2e7d32' }
 };
+
+var PRESETS = [
+	{ ip: '8.8.8.8',         label: 'Google DNS' },
+	{ ip: '114.114.114.114', label: '国内直连' },
+	{ ip: '1.1.1.1',         label: 'Cloudflare' },
+	{ ip: '192.168.0.1',     label: '内网保留' }
+];
 
 return view.extend({
 	load: function() {
@@ -32,27 +39,97 @@ return view.extend({
 
 	render: function(d) {
 		d = d || {};
-
 		this.refs = {};
 
 		var warn = null;
 
 		if (d.ok === false)
-			warn = E('div', { 'class': 'alert-message error' }, [
-				E('p', {}, _('读不到诊断信息：%s').format(d.error || _('未知错误')))
-			]);
+			warn = pb.banner('err', _('读不到诊断信息：%s').format(d.error || _('未知错误')));
+
+		var codeGrid = E('div', { 'class': 'pb-grid-2' }, [
+			this.cardInclude(d),
+			this.cardRules(d)
+		]);
 
 		return E('div', { 'class': 'cbi-map pbrlite', 'style': 'padding-bottom:5em' }, [
-			E('h2', {}, _('诊断')),
-			E('div', { 'class': 'cbi-map-descr' },
-				_('这一页只读：所有内容都是现场读出来的，不会改配置、不会 reload。')),
+			this.heroBar(d),
 			warn || '',
 			this.cardLookup(),
-			this.cardInclude(d),
-			this.cardRules(d),
-			this.cardLog(d),
-			this.cardBundle(d)
+			codeGrid,
+			this.cardLog(d)
 		]);
+	},
+
+	/* ---------------------------------------------------------- 顶部诊断控制栏 */
+	heroBar: function(d) {
+		var inc = d.include || {};
+
+		this.refs.bundleMsg = E('span', { 'class': 'pb-muted', 'style': 'font-size:12px' });
+
+		var btnRefresh = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button pb-ghost',
+			'click': ui.createHandlerFn(this, 'handleRefresh')
+		}, _('刷新现场'));
+
+		var btnBundle = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-action',
+			'click': ui.createHandlerFn(this, 'handleBundle')
+		}, _('下载诊断包'));
+
+		this.refs.incMetaBadge = pb.tag(
+			inc.exists
+				? _('include %s 行 / %s').format((inc.lines || 0).toLocaleString(), pb.fmtBytes(inc.bytes || 0))
+				: _('include 缺失'),
+			inc.exists ? '#5ea69b' : '#c62828'
+		);
+
+		return E('div', {
+			'class': 'pb-hero',
+			'style': '--pb-c:#5ea69b'
+		}, [
+			E('div', { 'class': 'pb-hero-main' }, [
+				E('span', { 'class': 'pb-pulse' }),
+				E('div', { 'class': 'pb-hero-info' }, [
+					E('div', { 'class': 'pb-hero-title' }, [
+						E('span', {}, _('现场诊断')),
+						pb.tag(_('只读安全'), '#2e7d32'),
+						this.refs.incMetaBadge
+					]),
+					E('div', { 'class': 'pb-hero-sub' },
+						_('纯只读现场采样，不改配置、不触发 reload。'))
+				])
+			]),
+			E('div', { 'class': 'pb-hero-ops' }, [
+				this.refs.bundleMsg,
+				btnRefresh,
+				btnBundle
+			])
+		]);
+	},
+
+	handleRefresh: function() {
+		var self = this;
+
+		return callDiag().then(function(d) {
+			d = d || {};
+			var inc = d.include || {};
+
+			if (self.refs.incBlock)
+				self.refs.incBlock.set(inc.head || _('（include 还没生成）'));
+			if (self.refs.rulesBlock)
+				self.refs.rulesBlock.set(d.rules || _('（内核里没有相关规则）'));
+			if (self.refs.logBlock)
+				self.refs.logBlock.set(d.logread || _('（最近没有相关日志）'));
+
+			if (self.refs.incMetaBadge) {
+				self.refs.incMetaBadge.textContent = inc.exists
+					? _('include %s 行 / %s').format((inc.lines || 0).toLocaleString(), pb.fmtBytes(inc.bytes || 0))
+					: _('include 缺失');
+				self.refs.incMetaBadge.style.setProperty('--pb-c', inc.exists ? '#5ea69b' : '#c62828');
+			}
+		});
 	},
 
 	/* ---------------------------------------------------------- IP 归属查询 */
@@ -62,7 +139,7 @@ return view.extend({
 		var input = E('input', {
 			'type': 'text',
 			'class': 'cbi-input-text',
-			'style': 'width:14em;font-family:var(--font-mono,monospace)',
+			'style': 'width:16em;font-family:var(--font-mono,ui-monospace,Menlo,Consolas,monospace)',
 			'placeholder': '8.8.8.8',
 			'spellcheck': 'false',
 			'keydown': function(ev) {
@@ -77,62 +154,79 @@ return view.extend({
 			'type': 'button',
 			'class': 'btn cbi-button cbi-button-action',
 			'click': ui.createHandlerFn(this, 'handleLookup')
-		}, _('查询'));
+		}, _('查询归属'));
+
+		var presets = E('div', { 'class': 'pb-presets' }, [
+			E('span', { 'class': 'pb-muted', 'style': 'font-size:11.5px' }, _('快捷测试：'))
+		].concat(PRESETS.map(function(p) {
+			return E('button', {
+				'type': 'button',
+				'class': 'pb-preset',
+				'click': function() {
+					input.value = p.ip;
+					self.handleLookup();
+				}
+			}, [
+				E('span', { 'class': 'pb-preset-ip' }, p.ip),
+				E('span', { 'class': 'pb-preset-lbl' }, p.label)
+			]);
+		})));
 
 		this.refs.ipInput = input;
-		this.refs.lookupBox = E('div', { 'style': 'margin-top:.7em' },
-			E('div', { 'style': 'color:var(--pb-muted);font-size:92%' },
-				_('输入一个公网地址，看它会走代理还是直连、命中哪条 CIDR、最终落到哪条路由。')));
+		this.refs.lookupBox = E('div', { 'style': 'margin-top:10px' },
+			E('div', { 'class': 'pb-muted', 'style': 'font-size:12px' },
+				_('输入 IPv4 或点快捷测试，查看分流结论与实际路由。')));
 
-		return pb.card(_('单个地址归属'), [
-			E('p', { 'style': 'margin:0 0 .5em;font-size:92%;color:var(--pb-muted)' },
-				_('判定顺序与数据面一致：直连白名单 → 内网保留段 → 正向直连集合（CN） → 未命中则走旁路由。')),
+		return pb.card(_('单个地址归属查询'), [
+			E('p', { 'style': 'margin:0 0 8px;font-size:12px;color:var(--pb-muted)' },
+				_('顺序：白名单 → 保留段 → 中国 IP → 否则走旁路由')),
 			E('div', { 'class': 'pb-actions' }, [ input, btn ]),
+			presets,
 			this.refs.lookupBox
 		]);
 	},
 
 	handleLookup: function() {
-		var self = this;
 		var box = this.refs.lookupBox;
 		var ip = (this.refs.ipInput.value || '').trim();
 
 		if (!/^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$/.test(ip)) {
 			box.textContent = '';
-			box.appendChild(E('div', { 'class': 'pb-err' }, _('请填一个 IPv4 地址')));
+			box.appendChild(E('div', { 'class': 'pb-err', 'style': 'font-size:12.5px' }, _('请填一个合法的 IPv4 地址')));
 			return;
 		}
 
 		box.textContent = '';
-		box.appendChild(E('em', {}, _('查询中…')));
+		box.appendChild(E('span', { 'class': 'pb-muted', 'style': 'font-size:12px' }, _('正在查询 %s …').format(ip)));
 
 		return callLookup(ip).then(function(r) {
 			box.textContent = '';
 
 			if (!r || r.ok === false) {
-				box.appendChild(E('div', { 'class': 'pb-err' },
+				box.appendChild(E('div', { 'class': 'pb-err', 'style': 'font-size:12.5px' },
 					_('查询失败：%s').format((r && r.error) || _('未知错误'))));
 				return;
 			}
 
-			var v = VERDICT[r.verdict] || { text: r.verdict || '?', color: '#6b7280' };
+			var v = VERDICT[r.verdict] || { text: r.verdict || '?', color: '#607d8b' };
 			var rows = [];
 
-			rows.push([ _('结论'), pb.tag(v.text, v.color) ]);
-			rows.push([ _('说明'), r.reason || '-' ]);
+			rows.push([ _('查询目标'), E('code', {}, ip) ]);
+			rows.push([ _('分流结论'), pb.tag(v.text, v.color) ]);
+			rows.push([ _('判定依据'), r.reason || '-' ]);
 
 			if (r.cidr)
 				rows.push([ _('命中 CIDR'), E('code', {}, r.cidr) ]);
 
-			rows.push([ _('实际去向'), r.route
-				? E('code', { 'style': 'word-break:break-all' }, r.route)
-				: E('span', { 'class': 'pb-warn' }, _('取不到（ip rule 或路由表可能没装）')) ]);
+			rows.push([ _('实际路由'), r.route
+				? E('code', {}, r.route)
+				: E('span', { 'class': 'pb-warn' }, _('取不到（ip rule 或路由表可能未装）')) ]);
 
 			box.appendChild(pb.kv(rows));
 			return;
 		}).catch(function(e) {
 			box.textContent = '';
-			box.appendChild(E('div', { 'class': 'pb-err' },
+			box.appendChild(E('div', { 'class': 'pb-err', 'style': 'font-size:12.5px' },
 				_('查询失败：%s').format(e && e.message ? e.message : e)));
 		});
 	},
@@ -140,76 +234,44 @@ return view.extend({
 	/* ---------------------------------------------------------- include 预览 */
 	cardInclude: function(d) {
 		var inc = d.include || {};
-		var cb = pb.codeBlock(inc.head || _('（include 还没生成）'), '20em');
+		var title = (inc.path || '/usr/share/nftables.d/ruleset-post/30-pbr-lite.nft') +
+			(inc.exists
+				? ' · ' + (inc.lines || 0).toLocaleString() + ' 行 / ' + pb.fmtBytes(inc.bytes || 0)
+				: ' (缺失)');
+		var cb = pb.codeBlock(inc.head || _('（include 还没生成）'), '20em', title);
 
-		return pb.card(_('生成的 include'), [
-			E('p', { 'style': 'margin:0 0 .5em;font-size:92%;color:var(--pb-muted)' },
-				_('这里只看头部结构（add set 声明与开头几条元素）。全文件 %s 行 / %s，' +
-				  '整表内容不会送到浏览器 —— 需要查单个地址请用上面的归属查询。').format(
-					(inc.lines || 0).toLocaleString(), pb.fmtBytes(inc.bytes || 0))),
-			E('p', { 'style': 'margin:0 0 .5em;font-size:92%' }, [
-				E('code', { 'style': 'word-break:break-all' }, inc.path || '-'),
-				inc.exists ? '' : E('span', { 'class': 'pb-err' }, _('  ⚠ 文件不存在'))
-			]),
-			cb.node
-		]);
+		this.refs.incBlock = cb;
+
+		return pb.card(_('生成的 include（头部预览）'), cb.node);
 	},
 
 	/* ---------------------------------------------------------- 规则原文 */
 	cardRules: function(d) {
-		var cb = pb.codeBlock(d.rules || _('（内核里没有相关规则）'), '18em');
+		var cb = pb.codeBlock(d.rules || _('（内核里没有相关规则）'), '20em', 'nftables · ip rule · offload');
+		this.refs.rulesBlock = cb;
 
-		return pb.card(_('内核规则原文'), [
-			E('p', { 'style': 'margin:0 0 .5em;font-size:92%;color:var(--pb-muted)' },
-				_('包含 mangle_prerouting 入口跳转、专用子链 pbrlite_prerouting（ct mark 快路径 + 首包查表 + 兜底）、' +
-				  '可选的 forward bypass_offload 与 dstnat_lan bypass_dns_redirect，以及检测到的加速引擎。')),
-			cb.node
-		]);
+		return pb.card(_('内核规则原文'), cb.node);
 	},
 
 	/* ---------------------------------------------------------- 日志 */
 	cardLog: function(d) {
-		var cb = pb.codeBlock(d.logread || _('（最近没有相关日志）'), '20em');
+		var cb = pb.codeBlock(d.logread || _('（最近没有相关日志）'), '20em', 'logread · 最近 60 条 pbr-lite / fw4 / nft');
+		this.refs.logBlock = cb;
 
-		return pb.card(_('系统日志'), [
-			E('p', { 'style': 'margin:0 0 .5em;font-size:92%;color:var(--pb-muted)' },
-				_('最近 60 条含 pbr-lite / fw4 / nft 的日志。要更全的在 SSH 里用 logread。')),
-			cb.node
-		]);
+		return pb.card(_('系统日志'), cb.node);
 	},
 
-	/* ---------------------------------------------------------- 诊断包 */
-	cardBundle: function(d) {
-		var self = this;
-
-		this.refs.bundleMsg = E('span', { 'style': 'font-size:92%;color:var(--pb-muted)' });
-
-		return pb.card(_('诊断包'), [
-			E('p', { 'style': 'margin:0 0 .5em;font-size:92%;color:var(--pb-muted)' },
-				_('把环境、UCI 配置、导出变量、include 头部、规则原文、路由表、自检结果和日志' +
-				  '打成一个纯文本文件下载下来。不含完整 CIDR 列表，可以直接贴出来。')),
-			E('div', { 'class': 'pb-actions' }, [
-				E('button', {
-					'type': 'button',
-					'class': 'btn cbi-button cbi-button-action',
-					'click': ui.createHandlerFn(this, 'handleBundle')
-				}, _('下载诊断包')),
-				this.refs.bundleMsg
-			])
-		]);
-	},
-
+	/* ---------------------------------------------------------- 下载诊断包 */
 	handleBundle: function() {
 		var msg = this.refs.bundleMsg;
 
-		// 不要自己管按钮的 disabled / spinning：用 createHandlerFn 绑的按钮，
-		// 框架在你进入这里**之前**就已经 disabled=true 并加了 spinning，
-		// 处理完才在 finally 里恢复。所以这里写 `if (btn.disabled) return`
-		// 会变成「永远提前返回」—— 点下去毫无反应、也没有任何报错。
-		msg.textContent = _('正在收集…');
+		// 不要自己管按钮的 disabled / spinning：createHandlerFn 已经接管
+		msg.className = 'pb-muted';
+		msg.textContent = _('正在打包…');
 
 		return callBundle().then(function(r) {
 			if (!r || r.ok !== true) {
+				msg.className = 'pb-err';
 				msg.textContent = _('失败：%s').format((r && r.error) || _('未知错误'));
 				return;
 			}
@@ -222,15 +284,15 @@ return view.extend({
 			document.body.removeChild(a);
 			setTimeout(function() { URL.revokeObjectURL(url); }, 10000);
 
+			msg.className = 'pb-ok';
 			msg.textContent = _('已下载 %s（%s）').format(r.name, pb.fmtBytes(r.bytes || 0));
 		}).catch(function(e) {
+			msg.className = 'pb-err';
 			msg.textContent = _('失败：%s').format(e && e.message ? e.message : e);
 		});
 	},
 
-	// 本页没有可保存的东西，但 LuCI 会按「有没有这几个处理函数」决定要不要在
-	// 底栏画「保存 / 复位」。不显式写成 null 的话两者都会出现，点了没任何反应
-	//（诊断页实测有这两个僵尸按钮）。
+	// 显式置空防止 LuCI 在底栏画出僵尸「保存 / 复位」按钮
 	handleSave: null,
 	handleSaveApply: null,
 	handleReset: null

@@ -458,6 +458,14 @@ ip saddr @pbrlite_src ip daddr @pbrlite_notcn counter meta mark set ...
 5. **可选绕过主路由 DNS 劫持（`lan.bypass_dns_redirect`，默认关）**：
    - 当主路由开启 `Intercept-DNS`（53 端口 DNAT 劫持回本地 `dnsmasq`）时，开启此项在 `dstnat_lan` 头部放行分流设备的 53 端口公网查询，使其经策略路由交给旁路由（如 dae）透明分流解析。
 
+### 6.2 v2.2.0 LuCI 界面美化与深色主题踩坑
+
+v2.2.0 统一重构了五个 LuCI 视图与 `common.js` 公共视觉层（全部作用域严格限定在 `.pbrlite` 内）：
+
+- **概览页仪表盘化**：顶部 Hero 状态控制栏（呼吸灯 + 快捷「重建规则」「刷新状态」）、4 联实时 KPI 卡片（含双态 `ct mark` 快路径命中率进度条与硬件加速引擎）、`ssrplus` 风格「连通与选路快检」（复用 `detect_peer` / `lookup_ip` 支持单项及一键检测）、双列运行详情卡（IP 胶囊组 `pb.chips()`）与 3 列折叠自检网格。
+- **四子页视觉统一与文案精简**：分流设置/高级设置增加顶部实时运行速览条与语义色变更预估框；规则源升级为 3 联 KPI + 双列「立即操作 / 备份与回滚」紧凑表；诊断页顶部置入快捷刷新与下载诊断包 Hero 栏，地址归属查询新增 4 个一键测试胶囊，全站代码块升级为带路径顶栏与快捷复制按钮的现代代码盒；大幅精简四子页说明文字提升信息密度。
+- **暗黑模式关键踩坑（QWRT `design` 主题）**：`/www/luci-static/design/css/style.css` 在 `@media (prefers-color-scheme: dark)` 中将 `--badgebg_color` 设为纯白 `#fefefe`（仅用于其自身白底黑字徽章），而次级暗底变量实际为 `--inputbg_color`（浅色 `#f8f8f8` / 暗色 `#2f2f2f`）。因此 `--pb-subtle` 必须绑定 `var(--inputbg_color, rgba(127,127,127,.08))` 而非 `--badgebg_color`，并在子块显式声明 `color: inherit`，确保浅色/暗黑模式及第三方主题均无白块反色问题。
+
 ## 7. 还没做的
 
 - **IPv6**：schema 已预留 `family` 字段，但集合、直连合并算法、ip rule 都是 v4-only。

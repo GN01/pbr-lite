@@ -47,40 +47,65 @@ var OWN = [ 'main', 'guard', 'lan', 'direct', 'dae' ];
 
 return view.extend(pb.settingsPage({
 	title: _('分流设置'),
-	descr: _('改完点底部的「保存」。需要重建规则时会花 10 秒左右，期间页面会显示进度；') +
-	       _('失败会自动回滚到改动前的配置。'),
+	descr: _('修改后点底部「保存」，重建规则约 3~5 秒，失败自动回滚。'),
 
 	own: OWN,
+
+	header: function(page) {
+		var st  = page.status || {};
+		var cfg = st.config || {};
+		var rt  = st.runtime || {};
+		var on  = cfg.enabled == 1;
+		var src = String(cfg.src_addrs || '').trim().split(/\s+/).filter(Boolean);
+		var arpOk = rt.peer_mac && cfg.dae_mac &&
+			rt.peer_mac.toLowerCase() == cfg.dae_mac.toLowerCase();
+
+		var items = [
+			pb.tag(on ? _('当前分流：启用') : _('当前分流：停用'), on ? '#2e7d32' : '#607d8b'),
+			pb.tag(_('生效设备：%d 台').format(src.length), src.length ? '#5ea69b' : '#607d8b'),
+			E('span', { 'class': 'pb-muted' }, [
+				_('旁路由 '),
+				E('code', {}, cfg.next_hop || '-')
+			]),
+			pb.tag(arpOk ? _('ARP 一致') : (rt.peer_mac ? _('ARP 不一致') : _('ARP 未解析')),
+				arpOk ? '#2e7d32' : '#ef6c00'),
+			pb.tag(cfg.bypass_dns_redirect == 1 ? _('DNS 绕过：开') : _('DNS 绕过：关'),
+				cfg.bypass_dns_redirect == 1 ? '#2e7d32' : '#607d8b')
+		];
+
+		return E('div', {
+			'class': 'pb-strip',
+			'style': '--pb-c:' + (on ? '#2e7d32' : '#607d8b')
+		}, [
+			E('div', { 'class': 'pb-strip-items' }, items)
+		]);
+	},
 
 	build: function(m, page) {
 		var s, o;
 
 		// ---------------- 总开关
 		s = m.section(form.NamedSection, 'main', 'pbrlite', _('总开关'));
-		s.description = _('关掉后 nft 里不再有引用地址集合的规则，所有流量按默认路由直连。') +
-			_('规则文件不会删，重新打开立刻生效（不用重新下载列表）。');
 
 		o = s.option(form.Flag, 'enabled', _('启用分流'));
 		o.default = '1';
 		o.rmempty = false;
+		o.description = _('关闭后所有流量直连，不删除规则文件。');
 
 		s = m.section(form.NamedSection, 'guard', 'guard', _('循环兜底'));
-		s.description = _('旁路由把包原样转回来时（策略不命中又被送回网关），') +
-			_('这条规则会丢弃它，避免两边来回弹到 TTL 耗尽。看到「兜底」计数持续增长，') +
-			_('通常说明旁路由那边的分流规则和这里对不上。');
 
 		o = s.option(form.Flag, 'enabled', _('启用循环兜底'));
 		o.default = '1';
 		o.rmempty = false;
+		o.description = _('丢弃旁路由回弹流量，防止路由环路。');
 
 		// ---------------- 生效范围
 		s = m.section(form.NamedSection, 'lan', 'lan', _('生效地址'));
-		s.description = _('只有源地址在下面列表里的设备才会被分流，其他设备一律直连。') +
-			_('填单个 IP。删空表示「谁都不分流」。');
 
 		o = s.option(form.DynamicList, 'src_addr', _('源地址'));
 		o.placeholder = '192.168.0.2';
 		o.rmempty = true;
+		o.description = _('仅列表内 IPv4 走分流，留空则全直连。');
 		o.validate = function(section_id, value) {
 			if (!value)
 				return true;
@@ -92,17 +117,15 @@ return view.extend(pb.settingsPage({
 		o = s.option(form.Flag, 'bypass_dns_redirect', _('绕过主路由 DNS 劫持'));
 		o.default = '0';
 		o.rmempty = false;
-		o.description = _('若路由器防火墙开启了 53 端口强制劫持（Intercept-DNS），开启此项可放行上述设备的公网 DNS 查询（如 8.8.8.8:53），避免被主路由截回本地运营商污染 DNS，让旁路由（dae 等）正常接管分流解析。');
+		o.description = _('放行上述设备的公网 53 端口查询，避免被主路由 DNS 劫持截回。');
 
 		// ---------------- 直连白名单
 		s = m.section(form.NamedSection, 'direct', 'direct', _('直连白名单'));
-		s.description = _('这里的地址/网段即使不在中国列表里，也不会走旁路由（保持直连）。') +
-			_('典型用途：走旁路由会坏的国内 CDN、需要真实 IP 的内网服务。') +
-			_('改这里只需要重建规则，不用重新下载列表。');
 
 		o = s.option(form.DynamicList, 'dst', _('直连地址 / 网段'));
 		o.placeholder = _('1.2.3.4 或 10.0.0.0/8');
 		o.rmempty = true;
+		o.description = _('强制直连的 IP / CIDR，改动仅重建规则不重新下载。');
 		o.validate = function(section_id, value) {
 			if (!value)
 				return true;
@@ -112,9 +135,6 @@ return view.extend(pb.settingsPage({
 
 		// ---------------- 旁路由
 		s = m.section(form.NamedSection, 'dae', 'dae', _('旁路由'));
-		s.description = _('打标流量会被送到这台机器上做二次决策。') +
-			_('MAC 只用于「循环兜底」规则：它必须与旁路由网卡的真实 MAC 一致，') +
-			_('换过网卡就要跟着改，自检里会核对。填好地址后可以点下面的「自动探测」直接读出来。');
 
 		o = s.option(form.Value, 'next_hop', _('旁路由地址'));
 		o.default = '192.168.0.253';
@@ -127,6 +147,7 @@ return view.extend(pb.settingsPage({
 		o = s.option(form.Value, 'mac', _('旁路由 MAC'));
 		o.rmempty = false;
 		o.placeholder = 'aa:bb:cc:dd:ee:ff';
+		o.description = _('用于循环兜底，须与旁路由真实 MAC 一致。');
 		o.validate = function(section_id, value) {
 			return /^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$/.test(value)
 				? true : _('格式应为 aa:bb:cc:dd:ee:ff');
@@ -157,37 +178,36 @@ return view.extend(pb.settingsPage({
 		if (!macEl || !devEl || !hopEl)
 			return;
 
-		var msg = E('span', { 'style': 'font-size:92%;color:var(--pb-muted)' });
+		var msg = E('span', { 'class': 'pb-muted', 'style': 'font-size:12px' });
 		var btn = E('button', {
 			'type': 'button',
-			'class': 'btn cbi-button',
-			'style': 'padding:1px 10px;font-size:85%'
+			'class': 'btn cbi-button pb-mini-btn'
 		}, _('自动探测'));
 
 		btn.addEventListener('click', function() {
 			var ip = (hopEl.value || '').trim();
 
 			if (!/^[0-9]{1,3}(\.[0-9]{1,3}){3}$/.test(ip)) {
-				msg.style.color = '#dc2626';
+				msg.className = 'pb-err';
 				msg.textContent = _('先把「旁路由地址」填对');
 				return;
 			}
 
 			btn.disabled = true;
-			msg.style.color = '';
+			msg.className = 'pb-muted';
 			msg.textContent = _('正在探测 %s …').format(ip);
 
 			callDetect(ip).then(function(r) {
 				btn.disabled = false;
 
 				if (!r || r.ok !== true) {
-					msg.style.color = '#dc2626';
+					msg.className = 'pb-err';
 					msg.textContent = _('探测失败：%s').format((r && r.error) || _('未知错误'));
 					return;
 				}
 
 				if (!r.mac) {
-					msg.style.color = '#d97706';
+					msg.className = 'pb-warn';
 					msg.textContent = _('%s 现在读不到 MAC（邻居表里没有，ping 也没回）').format(ip);
 					return;
 				}
@@ -195,7 +215,7 @@ return view.extend(pb.settingsPage({
 				// 出口不是 LAN 接口时读到的 MAC 是网关的 —— 这种绝对不能往里填，
 				// 填了兜底规则会去丢「网关」的包，比不填危险得多。
 				if (r.on_lan === 0) {
-					msg.style.color = '#dc2626';
+					msg.className = 'pb-err';
 					msg.textContent = r.note || _('这个地址不在 LAN 接口上，读到的 MAC 不可用');
 					return;
 				}
@@ -221,11 +241,11 @@ return view.extend(pb.settingsPage({
 				if (oldMac && oldMac.toLowerCase() != r.mac.toLowerCase())
 					parts.push(_('（原来是 %s）').format(oldMac));
 
-				msg.style.color = '#16a34a';
+				msg.className = 'pb-ok';
 				msg.textContent = parts.join(' · ') + _('  —— 记得点底部的「保存」');
 			}).catch(function(e) {
 				btn.disabled = false;
-				msg.style.color = '#dc2626';
+				msg.className = 'pb-err';
 				msg.textContent = _('探测失败：%s').format(e && e.message ? e.message : e);
 			});
 		});
