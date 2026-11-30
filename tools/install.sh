@@ -33,12 +33,14 @@ if [ "$UNINSTALL" = '1' ]; then
     say '删除程序文件（保留 /etc/config/pbr-lite 与生成的 include）'
     rm -f /usr/sbin/pbr-lite-update
     rm -f /usr/share/pbr-lite/lib.sh /usr/share/pbr-lite/conf-export.sh \
-          /usr/share/pbr-lite/gen-not-cn.awk /usr/share/pbr-lite/exclude.txt \
+          /usr/share/pbr-lite/gen-direct.awk /usr/share/pbr-lite/gen-not-cn.awk \
+          /usr/share/pbr-lite/exclude.txt \
           /usr/share/pbr-lite/verify.sh /usr/share/pbr-lite/status.sh \
           /usr/share/pbr-lite/lookup-ip.sh /usr/share/pbr-lite/job.sh \
           /usr/share/pbr-lite/diag.sh /usr/share/pbr-lite/peer-info.sh
     rm -f /etc/init.d/pbr-lite /etc/hotplug.d/iface/99-pbr-lite \
-          /etc/uci-defaults/90-pbr-lite-firstrun
+          /etc/uci-defaults/90-pbr-lite-firstrun \
+          /etc/uci-defaults/95-pbr-lite-v2-migrate
     rm -f /www/luci-static/resources/view/pbr-lite/*.js
     rm -f /www/luci-static/resources/pbr-lite/common.js
     rmdir /www/luci-static/resources/view/pbr-lite /www/luci-static/resources/pbr-lite 2>/dev/null
@@ -65,20 +67,29 @@ fi
 cp -f "$CORE/etc/init.d/pbr-lite"              /etc/init.d/pbr-lite
 cp -f "$CORE/etc/hotplug.d/iface/99-pbr-lite"  /etc/hotplug.d/iface/99-pbr-lite
 cp -f "$CORE/etc/uci-defaults/90-pbr-lite-firstrun" /etc/uci-defaults/90-pbr-lite-firstrun
+cp -f "$CORE/etc/uci-defaults/95-pbr-lite-v2-migrate" /etc/uci-defaults/95-pbr-lite-v2-migrate
 cp -f "$CORE/usr/sbin/pbr-lite-update"         /usr/sbin/pbr-lite-update
 
-for f in lib.sh gen-not-cn.awk exclude.txt conf-export.sh verify.sh status.sh lookup-ip.sh job.sh diag.sh peer-info.sh; do
+for f in lib.sh gen-direct.awk exclude.txt conf-export.sh verify.sh status.sh lookup-ip.sh job.sh diag.sh peer-info.sh; do
     cp -f "$CORE/usr/share/pbr-lite/$f" "/usr/share/pbr-lite/$f"
 done
+# 清理 v1 遗留的补集脚本
+rm -f /usr/share/pbr-lite/gen-not-cn.awk
 
 chmod 755 /etc/init.d/pbr-lite /etc/hotplug.d/iface/99-pbr-lite \
-          /etc/uci-defaults/90-pbr-lite-firstrun /usr/sbin/pbr-lite-update \
+          /etc/uci-defaults/90-pbr-lite-firstrun \
+          /etc/uci-defaults/95-pbr-lite-v2-migrate /usr/sbin/pbr-lite-update \
           /usr/share/pbr-lite/conf-export.sh /usr/share/pbr-lite/verify.sh \
           /usr/share/pbr-lite/status.sh /usr/share/pbr-lite/lookup-ip.sh \
           /usr/share/pbr-lite/job.sh /usr/share/pbr-lite/diag.sh \
           /usr/share/pbr-lite/peer-info.sh
-chmod 644 /usr/share/pbr-lite/lib.sh /usr/share/pbr-lite/gen-not-cn.awk \
+chmod 644 /usr/share/pbr-lite/lib.sh /usr/share/pbr-lite/gen-direct.awk \
           /usr/share/pbr-lite/exclude.txt
+
+# 已有旧配置时自动跑一次 v2 平滑迁移（幂等：仅迁移旧默认值，保留用户自定义）
+if [ -f /etc/config/pbr-lite ] && [ -x /etc/uci-defaults/95-pbr-lite-v2-migrate ]; then
+    /etc/uci-defaults/95-pbr-lite-v2-migrate >/dev/null 2>&1 || true
+fi
 
 # ---- LuCI 包 ----
 if [ -d "$LUCI" ]; then

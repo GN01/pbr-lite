@@ -7,7 +7,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=pbr-lite
-PKG_VERSION:=1.0.0
+PKG_VERSION:=2.0.0
 PKG_RELEASE:=1
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=gongweijin <gongweijin@banggood.com>
@@ -66,6 +66,7 @@ define Package/pbr-lite/install
 
 	$(INSTALL_DIR) $(1)/etc/uci-defaults
 	$(INSTALL_BIN) ./files/etc/uci-defaults/90-pbr-lite-firstrun $(1)/etc/uci-defaults/90-pbr-lite-firstrun
+	$(INSTALL_BIN) ./files/etc/uci-defaults/95-pbr-lite-v2-migrate $(1)/etc/uci-defaults/95-pbr-lite-v2-migrate
 
 	$(INSTALL_DIR) $(1)/usr/sbin
 	$(INSTALL_BIN) ./files/usr/sbin/pbr-lite-update $(1)/usr/sbin/pbr-lite-update
@@ -73,7 +74,7 @@ define Package/pbr-lite/install
 	$(INSTALL_DIR) $(1)/usr/share/pbr-lite
 	$(INSTALL_DATA) ./files/usr/share/pbr-lite/lib.sh $(1)/usr/share/pbr-lite/lib.sh
 	$(INSTALL_BIN) ./files/usr/share/pbr-lite/job.sh $(1)/usr/share/pbr-lite/job.sh
-	$(INSTALL_DATA) ./files/usr/share/pbr-lite/gen-not-cn.awk $(1)/usr/share/pbr-lite/gen-not-cn.awk
+	$(INSTALL_DATA) ./files/usr/share/pbr-lite/gen-direct.awk $(1)/usr/share/pbr-lite/gen-direct.awk
 	$(INSTALL_DATA) ./files/usr/share/pbr-lite/exclude.txt $(1)/usr/share/pbr-lite/exclude.txt
 	$(INSTALL_BIN) ./files/usr/share/pbr-lite/conf-export.sh $(1)/usr/share/pbr-lite/conf-export.sh
 	$(INSTALL_BIN) ./files/usr/share/pbr-lite/verify.sh $(1)/usr/share/pbr-lite/verify.sh

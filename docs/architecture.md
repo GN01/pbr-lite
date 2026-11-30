@@ -13,11 +13,11 @@
       │  pbr-lite-update
       ▼
 /usr/share/nftables.d/ruleset-post/30-pbr-lite.nft    ← 数据面，nft 装载的就是它
-/usr/share/pbr-lite/not-cn.txt                        ← 同内容的纯文本镜像（查询用）
+/usr/share/pbr-lite/direct.txt                        ← 同内容的正向直连集合纯文本镜像（查询用）
 /usr/share/pbr-lite/state.json                        ← 上一次更新的结果
 /usr/share/pbr-lite/backup/30-pbr-lite.nft.<ts>       ← 最近 5 份
 
-/etc/init.d/pbr-lite        ip rule 28000 + 路由表 250（只管路由，不碰 nft）
+/etc/init.d/pbr-lite        ip rule 28000 + 路由表 250 + send_redirects=0（只管路由层，不碰 nft）
 ```
 
 界面层的调用链（P2 起有写操作）：
@@ -439,9 +439,27 @@ ip saddr @pbrlite_src ip daddr @pbrlite_notcn counter meta mark set ...
 `[OFFLOAD]` 连接的 `bytes` 25 秒内一动不动，而实际下行已 1.5 MB。凡是看到
 「conntrack 字节数不涨」，先查 `flow_offloading`，别怀疑 conntrack 坏了。
 
-## 6. 还没做的
+## 6. v2.0.0 架构演进（实机压测驱动）
 
-- **IPv6**：schema 已预留 `family` 字段，但集合、补集算法、ip rule 都是 v4-only。
+在 Airoha AN7581（PPE 硬件加速）+ 同 LAN 旁路由（daed）实机排查与抓包后，v2.0.0 做了五项结构性升级：
+
+1. **正向直连集合替代补集（`gen-direct.awk` → `pbrlite_direct`）**：
+   - 旧版把 CN + 保留段 + 白名单求补集，膨胀出 ~11,200 条 CIDR；
+   - v2 直接做区间合并（CN + 14 个保留段 + 白名单），收敛为 ~4,400 条无重叠正向直连 CIDR（体积减 60%），配合 `ip daddr != @pbrlite_direct` 判定，同时保留「内核条目数 == 文件条目数」的精确校验。
+2. **专用子链 `pbrlite_prerouting` + `ct mark` 连接级快路径**：
+   - 入口按 `iifname "$LAN_DEV" meta nfproto ipv4 jump pbrlite_prerouting` 过滤（**关键踩坑**：`table inet` 下必须显式限定 `meta nfproto ipv4`，否则 IPv6 包在子链中遇到 `ip saddr != @src` 会因表达式不适用而返回 false、穿透到后续打标规则！）；子链首条 `ip saddr != @pbrlite_src return` 让非分流 LAN 设备 O(1) 跳过；
+   - 代理连接首包查一次 `@pbrlite_direct` 后同时写入 `meta mark` 与 `ct mark`；同一连接后续所有数据包在子链顶部直接命中 `ct mark` 恢复 `meta mark` 并 `return`，免去每次查 4,400 条区间集合。
+3. **自动关闭单臂 `send_redirects=0`**：
+   - 同 LAN 单臂旁路由转发时，`net.ipv4.conf.<lan_dev>.send_redirects=1` 会让主路由向客户端连发 ICMP Redirect，触发客户端直连旁路由或造成非对称路径卡顿。`init.d/pbr-lite` 启动时自动置 `0`。
+4. **策略流精准跳过 flow offload（`route.bypass_offload`，默认开）**：
+   - 实测在 AN7581 PPE 上：**国内直连**与**旁路由出站代理隧道**均 100% 吃满 PPE 硬件加速，而客户端 ↔ 主路由 ↔ 同 LAN 旁路由的同口 hairpin 流本身不进 PPE，反而会触发 flowtable 状态异常/卡死或计数器失真。
+   - 在 `forward` 链头部对打标连接插入 `meta nfproto ipv4 ct mark & $MATCH_MASK == $MARK_VALUE counter accept`（**关键踩坑**：必须匹配双向的 `ct mark` 而非单向 `meta mark`，且不限 `ct state`，否则来自旁路由的回程包因 `meta mark=0` 以及未回复的 UDP 包会漏入 `flow add @ft` 仍被错误卸载），既保住国内直连和旁路由 WAN 出口满血硬件加速，又让策略流稳定且计数准确。
+5. **可选绕过主路由 DNS 劫持（`lan.bypass_dns_redirect`，默认关）**：
+   - 当主路由开启 `Intercept-DNS`（53 端口 DNAT 劫持回本地 `dnsmasq`）时，开启此项在 `dstnat_lan` 头部放行分流设备的 53 端口公网查询，使其经策略路由交给旁路由（如 dae）透明分流解析。
+
+## 7. 还没做的
+
+- **IPv6**：schema 已预留 `family` 字段，但集合、直连合并算法、ip rule 都是 v4-only。
 - **英文语料**：`po/templates/luci-app-pbr-lite.pot` 已经能提取 220 条，
   但只写了 `po/zh_Hans`（恒等映射）；`po/en` 欢迎 PR。
 

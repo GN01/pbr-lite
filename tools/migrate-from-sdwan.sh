@@ -69,6 +69,7 @@ uci -q set "$UCI_NAME.main=pbrlite" || die 'uci set 失败'
 uci -q set "$UCI_NAME.main.enabled=1"
 
 uci -q set "$UCI_NAME.lan=lan"
+uci -q set "$UCI_NAME.lan.bypass_dns_redirect=0"
 for _ip in $SRC_ADDRS; do
     uci -q add_list "$UCI_NAME.lan.src_addr=$_ip"
 done
@@ -84,20 +85,21 @@ uci -q set "$UCI_NAME.mark.keep_mask=$MARK_MASK"
 
 uci -q set "$UCI_NAME.source=source"
 uci -q set "$UCI_NAME.source.url=$SRC_URL"
-uci -q set "$UCI_NAME.source.min_entries=5000"
+uci -q set "$UCI_NAME.source.min_entries=2000"
 uci -q set "$UCI_NAME.source.max_drift=40"
 
 uci -q set "$UCI_NAME.direct=direct"
 
 uci -q set "$UCI_NAME.nft=nft"
 uci -q set "$UCI_NAME.nft.set_src=pbrlite_src"
-uci -q set "$UCI_NAME.nft.set_dst=pbrlite_notcn"
+uci -q set "$UCI_NAME.nft.set_dst=pbrlite_direct"
 uci -q set "$UCI_NAME.nft.include=$NEW_INC"
 
 uci -q set "$UCI_NAME.route=route"
 uci -q set "$UCI_NAME.route.table_id=250"
 uci -q set "$UCI_NAME.route.table_name=pbrlite"
 uci -q set "$UCI_NAME.route.pref=28000"
+uci -q set "$UCI_NAME.route.bypass_offload=1"
 
 uci -q set "$UCI_NAME.guard=guard"
 uci -q set "$UCI_NAME.guard.enabled=1"

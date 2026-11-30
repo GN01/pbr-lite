@@ -4,19 +4,23 @@
 > 交给一条 `ip rule` 送进独立路由表，走旁路由（dae / clash / 透明代理机器）。
 > 国内 IP 与内网保留段直连，不经过旁路由。
 
-面向的场景：主路由跑 OpenWrt，另有一台机器做代理（旁路由），只想让**部分设备**走代理。
-一万多条「非中国 IP」的 CIDR 由脚本每天自动维护，界面只做展示。
+面向的场景：主路由跑 OpenWrt（支持 AN7581 PPE / QCA NSS / MTK HWNAT / SFE 等硬件加速平台），另有一台机器做代理（旁路由），只想让**部分设备**走代理。
+v2 起采用**正向直连集合**（~4,400 条中国 IP + 保留段 + 白名单，而非旧版 1.1 万条补集）配合**专用子链 + `ct mark` 连接级快路径**，在低功耗 ARM 路由器上大幅降低每包 CPU 查表与规则重建耗时。
 
 ```
-                        ┌──────────────────────────────┐
-  192.168.0.2 ──┐       │  OpenWrt (本包)               │
-  192.168.0.20 ─┼──►    │                              │
-  其他设备 ─────┘       │  nft: 源命中 && 目的非CN      │
-                        │        └─► meta mark 0x010000 │
-                        │                              │
-                        │  ip rule 28000: fwmark ──────┼──► table 250 ──► 旁路由 192.168.0.253
-                        │  其余流量 ───────────────────┼──► 主表 ──► WAN 直连
-                        └──────────────────────────────┘
+                        ┌─────────────────────────────────────────┐
+  192.168.0.2 ──┐       │  OpenWrt (pbr-lite v2)                  │
+  192.168.0.20 ─┼──►    │                                         │
+  其他设备 ─────┘       │  mangle_prerouting: iifname br-lan jump │
+                        │    └─► pbrlite_prerouting:              │
+                        │        ├─ 非分流设备 → return (O(1))    │
+                        │        ├─ ct mark 命中 → 复用标记返回   │
+                        │        ├─ 命中 @pbrlite_direct → 直连   │
+                        │        └─ 未命中 → 打 meta+ct mark      │
+                        │                                         │
+                        │  ip rule 28000: fwmark ─────────────────┼──► table 250 ──► 旁路由 192.168.0.253
+                        │  其余流量 (直连 / 旁路由WAN出站) ───────┼──► 主表 ──► WAN 满血硬件加速
+                        └─────────────────────────────────────────┘
 ```
 
 ## 为什么不用 pbr
@@ -35,13 +39,14 @@
 
 ## 特性
 
-- **无窗口切换**：先算好新文件 → `nft -c` 预检 → 备份 → 换文件 → `fw4 reload`（单事务）→ 精确校验，失败自动回滚。
-- **精确校验**：内核里的元素数必须等于文件里的元素数。不用「大于 1000」这种阈值——
-  那样即使集合压根没刷新、还是昨天的数据，也会被判成通过。
+- **正向直连集合 + `ct mark` 快路径（v2）**：只合并「中国 IP + 14 个内网保留段 + 直连白名单」成 ~4,400 条无重叠正向直连集合 `pbrlite_direct`（比旧版 1.1 万条补集缩减 60%）；非分流设备在专用子链 `pbrlite_prerouting` 入口 O(1) 返回，已建代理连接后续包直接命中 `ct mark` 恢复标记，免查大区间集合。
+- **硬件加速友好（PPE / NSS / HWNAT / SFE）**：`route.bypass_offload`（默认开）仅让已打标的同 LAN 单臂策略流跳过 `fw4` flowtable 卸载，避开同口 hairpin 缓存错误 MAC 的隐患，同时完整保住**国内直连与旁路由出站隧道**的满血硬件加速。
+- **单臂拓扑防坑**：启动时自动关闭 LAN 口 `send_redirects=0`（避免路由器向客户端狂发 ICMP Redirect 打乱首包路径）；提供 `lan.bypass_dns_redirect` 开关，可一键绕过主路由 `Intercept-DNS`（53 端口强制劫持），避免污染 DNS。
+- **无窗口切换与精确校验**：先算好新文件 → `nft -c` 预检 → 备份 → 换文件 → `fw4 reload`（单事务）→ 精确校验（内核条目数 == 文件条目数），失败自动回滚。
 - **上游异常保护**：条目数下限 + 漂移阈值（默认 40%），列表被截断时宁可不动。
-- **直连白名单**：某些公网地址（公司 OA、固定出口 IP）想直连，加进 UCI 即可，从补集里扣。
+- **直连白名单**：某些公网地址（公司 OA、固定出口 IP）想直连，加进 UCI 即可并入直连集合。
   内网保留段（14 段）写死只读，不提供编辑入口——误删就是断网。
-- **循环兜底**：旁路由把包原样转回来时（源 MAC 是旁路由网卡且仍命中条件）直接丢弃，
+- **双层循环兜底**：快路径与首包均校验源 MAC，旁路由把包原样转回来时直接丢弃，
   避免在路由器和旁路由之间弹到 TTL 耗尽。
 - **零第三方包**：纯 shell + awk + nft，不依赖 ucode/uci 以外的东西（LuCI 界面除外）。
 
@@ -152,11 +157,10 @@ echo '17 4 * * * /usr/sbin/pbr-lite-update' >> /etc/crontabs/root
 ## 工作原理（三件事）
 
 1. **打标**：`/usr/share/nftables.d/ruleset-post/30-pbr-lite.nft` 由 `pbr-lite-update` 生成，
-   在 `mangle_prerouting` 里加两条规则——一条打标，一条循环兜底 drop。
-2. **选路**：`/etc/init.d/pbr-lite` 装 `ip rule pref 28000` 与路由表 250（`default via 旁路由`）。
+   在 `mangle_prerouting` 挂一条 `iifname "$LAN_DEV" jump pbrlite_prerouting`，子链内先 O(1) 过滤非分流源地址，再走 `ct mark` 连接级快路径，仅新连接查正向直连集合 `@pbrlite_direct`；可选在 `forward` 跳过策略流 offload、在 `dstnat_lan` 绕过主路由 DNS 劫持。
+2. **选路**：`/etc/init.d/pbr-lite` 装 `ip rule pref 28000`、路由表 250（`default via 旁路由`），并自动关闭单臂 LAN 口 `send_redirects=0`。
    两边共用同一组 mark 值，匹配掩码由保留掩码自动取反推出，不手写第二份。
-3. **数据**：每天下载中国 IP 列表，算 `0.0.0.0/0` 的补集（减去中国、减去 14 个保留段、
-   减去直连白名单），结果既是 nft 集合的元素，也是 `not-cn.txt` 镜像。
+3. **数据**：每天下载中国 IP 列表，经 `gen-direct.awk` 与 14 个内网保留段及用户直连白名单合并去重叠，输出 ~4,400 条无重叠 CIDR，同时写入 nft 集合与 `direct.txt` 镜像。
 
 ### 两个必须知道的 nft 陷阱
 
@@ -275,11 +279,11 @@ CIDR、以及打标后实际落到哪条路由——不用 SSH 就能回答「�
 ```
 pbr-lite/                     内核包（无 UI 也能跑）
   files/usr/sbin/pbr-lite-update
-  files/usr/share/pbr-lite/{lib.sh,conf-export.sh,gen-not-cn.awk,exclude.txt,
+  files/usr/share/pbr-lite/{lib.sh,conf-export.sh,gen-direct.awk,exclude.txt,
                             verify.sh,status.sh,lookup-ip.sh,peer-info.sh,diag.sh,job.sh}
   files/etc/init.d/pbr-lite
   files/etc/hotplug.d/iface/99-pbr-lite
-  files/etc/uci-defaults/90-pbr-lite-firstrun
+  files/etc/uci-defaults/{90-pbr-lite-firstrun,95-pbr-lite-v2-migrate}
   files/etc/config/pbr-lite
 luci-app-pbr-lite/            界面包（纯视图层）
   htdocs/luci-static/resources/view/pbr-lite/{overview,settings,advanced,source,diagnostics}.js
