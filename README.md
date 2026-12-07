@@ -174,6 +174,33 @@ echo '17 4 * * * /usr/sbin/pbr-lite-update' >> /etc/crontabs/root
 结果就是「文件更新了、reload 成功、日志显示通过、内核还是旧数据」，且零报错。
 （本项目实测踩过：更新跑了一整夜，内核条目一条没变。）
 
+### 单臂拓扑与 `send_redirects` 取舍（AN7581 实测）
+
+`init.d/pbr-lite` 默认会关闭主路由 LAN 口的 `send_redirects=0`，让全部策略路由流量受主路由实时管控、跨终端行为一致且统计准确。
+
+在**极端高吞吐上传场景**下，如果**旁路由侧已关闭 `send_redirects=0` 且已做 SNAT**，也可以利用主路由的 ICMP Redirect 让支持该机制的终端在首包之后直接经二层发给旁路由，消除单臂上行二次转发。但实测发现**仅开启 `send_redirects=1` 是不够的**——Linux 内核默认对单个源 IP 最多只发 **`redirect_number=9`** 条即静默停发：
+
+| 主路由配置 | 发出 Redirect | Windows 接管境外 IP | 整轮测速经过主路由代理流量 |
+|---|---|---|---|
+| 默认关闭（`send_redirects=0`） | 0 | 0 | 100% 经主路由转发 |
+| 仅开 `send_redirects=1`（内核默认 `redirect_number=9`） | 9 条即停 | 仅随机 6 个 | 90%+ 仍经主路由 |
+| 全量放开（`send_redirects=1` + `redirect_number=10000` + `redirect_load=0` + `redirect_silence=1`） | 57 条 | 28 个（几乎全量） | **仅 146 包 / 102 KB**（99.9%+ 上行绕过主路由） |
+
+**开启全量 Redirect 需接受的 4 个取舍**：
+1. **前提严格**：旁路由（如 dae/NAS）必须已设 `send_redirects=0` 且对转发流量做 SNAT，防止回程/二次重定向异常。
+2. **规则切换滞后**：客户端会将重定向记入目标缓存（Windows 可通过 `netsh interface ipv4 show destinationcache` 查看，缓存约 10 分钟），期间关闭 `pbr-lite` 或新增直连白名单不会立刻生效（Windows 可运行 `netsh interface ipv4 delete destinationcache` 立即清理）。
+3. **终端差异**：Windows、默认 Linux/macOS 会采纳，但 PS5 与部分手机（iOS/Android）会忽略并继续走主路由。
+4. **统计失真**：主路由侧只看到首包，LuCI 概览页的「代理打标计数 / 快路径命中率」不再代表真实代理流量。
+
+> **结论**：日常使用推荐保持 `pbr-lite` 默认的 **`send_redirects=0`**（可控、一致、统计准）；仅当单臂主路由 CPU 成为大流量上传瓶颈且明确接受上述取舍时，再在主路由按需放开以下运行态参数：
+> ```sh
+> sysctl -w net.ipv4.conf.br-lan.send_redirects=1
+> sysctl -w net.ipv4.route.redirect_number=10000
+> sysctl -w net.ipv4.route.redirect_load=0
+> sysctl -w net.ipv4.route.redirect_silence=1
+> ```
+> （恢复默认：改回 `0 / 9 / 5 / 5120` 或重启 `pbr-lite` 即可。）
+
 ## LuCI 界面
 
 菜单在 **服务 → PBR Lite**（`admin/services/pbr-lite`），五个页签（v2.2.0 全面改版，原生适配浅色 / 暗黑主题）：

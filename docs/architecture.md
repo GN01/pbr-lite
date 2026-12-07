@@ -450,8 +450,11 @@ ip saddr @pbrlite_src ip daddr @pbrlite_notcn counter meta mark set ...
    - 入口按 `iifname "$LAN_DEV" meta nfproto ipv4 jump pbrlite_prerouting` 过滤（**关键踩坑**：`table inet` 下必须显式限定 `meta nfproto ipv4`，否则 IPv6 包在子链中遇到 `ip saddr != @src` 会因表达式不适用而返回 false、穿透到后续打标规则！）；
    - 当 `lan.src_addr` 全为单 IP 时自动去掉 `flags interval`，让内核用 O(1) 哈希表替代红黑树过滤全网第一跳（含 CIDR 时自动保留 `flags interval`）；
    - 双态 `ct mark` 缓存：同一掩码段（默认 `0x00ff0000`）内自动派生直连态标记 `0x020000`（不写 `meta mark`，不影响 `ip rule` 与 `bypass_offload`，国内直连照常进 PPE）；代理流与未卸载国内 UDP/短连接后续包均在子链顶部 O(1) 位运算直通，**每条连接一生只查 1 次 4,400 条直连大集合**。
-3. **自动关闭单臂 `send_redirects=0`**：
-   - 同 LAN 单臂旁路由转发时，`net.ipv4.conf.<lan_dev>.send_redirects=1` 会让主路由向客户端连发 ICMP Redirect，触发客户端直连旁路由或造成非对称路径卡顿。`init.d/pbr-lite` 启动时自动置 `0`。
+3. **默认关闭单臂 `send_redirects=0`（含全量 Redirect 实测对比）**：
+   - 同 LAN 单臂旁路由转发时，`net.ipv4.conf.<lan_dev>.send_redirects=1` 会让主路由向客户端发送 ICMP Redirect，使 Windows/Linux 将境外目标 IP 写入本机目标缓存（Windows 为 `destinationcache`，不显示在 `route print`）直奔旁路由。`init.d/pbr-lite` 启动时默认置 `0`，以保证开关/白名单切换即时生效、跨终端行为一致及主路由流量统计准确。
+   - **实机对比（AN7581 + Windows 客户端 + 旁路由开启 SNAT 且旁路由 `send_redirects=0`）**：
+     - 仅开 `br-lan.send_redirects=1` 时，受 Linux `net/ipv4/route.c` 默认 `redirect_number=9`、`redirect_load=5`、`redirect_silence=5120` 限制，对单源 IP 发满 9 条即静默停发（客户端仅随机接管 6 个 IP）；
+     - 放开 `redirect_number=10000`、`redirect_load=0`、`redirect_silence=1` 后，实测发出 57 条 Redirect，Windows 接管 28 个境外 IP，整轮境外测速经过主路由 `pbrlite_prerouting` 仅 `146 packets / 102 KB`（99.9%+ 上行绕过主路由，消除单臂上行翻倍；下行本就经旁路由解 SNAT 二层直回客户端不翻倍）；代价是规则切换存在 ~10 分钟缓存滞后、PS5/部分移动设备忽略 Redirect 导致跨端不一致，以及主路由计数失真。因此默认维持 `0`，将全量参数作为极端高上传场景的可选说明写入 `README.md`。
 4. **策略流精准跳过 flow offload（`route.bypass_offload`，默认开）**：
    - 实测在 AN7581 PPE 上：**国内直连**与**旁路由出站代理隧道**均 100% 吃满 PPE 硬件加速，而客户端 ↔ 主路由 ↔ 同 LAN 旁路由的同口 hairpin 流本身不进 PPE，反而会触发 flowtable 状态异常/卡死或计数器失真。
    - 在 `forward` 链头部对打标连接插入 `meta nfproto ipv4 ct mark & $MATCH_MASK == $MARK_VALUE counter accept`（**关键踩坑**：必须匹配双向的 `ct mark` 而非单向 `meta mark`，且不限 `ct state`，否则来自旁路由的回程包因 `meta mark=0` 以及未回复的 UDP 包会漏入 `flow add @ft` 仍被错误卸载），既保住国内直连和旁路由 WAN 出口满血硬件加速，又让策略流稳定且计数准确。
