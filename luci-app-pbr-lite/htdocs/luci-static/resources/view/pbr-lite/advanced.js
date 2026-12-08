@@ -122,7 +122,7 @@ return view.extend(pb.settingsPage({
 		o = s.option(form.Flag, 'send_redirects', _('允许单臂 ICMP Redirect'));
 		o.default = '0';
 		o.rmempty = false;
-		o.description = _('开启后允许 LAN 口发送 ICMP Redirect，将支持重定向的终端（如 Windows/macOS/Linux）代理上行二层直连旁路由；前提是旁路由侧已设 send_redirects=0 且已做 SNAT。切换规则后若需立即清缓存：Windows 执行 netsh interface ipv4 delete destinationcache；macOS 先用 netstat -rn -f inet | grep D 查看动态条目，再执行 sudo route delete -host <目标IP>（切勿使用 route -n flush，会误删默认路由）。');
+		o.description = _('允许 LAN 口发送 ICMP Redirect，让 Windows/macOS/Linux 代理上行二层直连旁路由（须旁路由已设 send_redirects=0 且开启 SNAT）。清缓存：Win 执行 netsh interface ipv4 delete destinationcache；macOS 执行 netstat -rn -f inet | awk \'$3 ~ /D/ {print $1}\' | xargs -n1 sudo route delete -host');
 
 		o = s.option(form.Value, 'redirect_number', _('Redirect 次数上限'));
 		o.default = '10000';
