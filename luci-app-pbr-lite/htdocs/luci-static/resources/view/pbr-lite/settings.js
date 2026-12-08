@@ -54,11 +54,10 @@ return view.extend(pb.settingsPage({
 	header: function(page) {
 		var st  = page.status || {};
 		var cfg = st.config || {};
-		var rt  = st.runtime || {};
+		var nb  = st.neigh || {};
 		var on  = cfg.enabled == 1;
 		var src = String(cfg.src_addrs || '').trim().split(/\s+/).filter(Boolean);
-		var arpOk = rt.peer_mac && cfg.dae_mac &&
-			rt.peer_mac.toLowerCase() == cfg.dae_mac.toLowerCase();
+		var arpOk = nb.match == 1;
 
 		var items = [
 			pb.tag(on ? _('当前分流：启用') : _('当前分流：停用'), on ? '#2e7d32' : '#607d8b'),
@@ -67,7 +66,7 @@ return view.extend(pb.settingsPage({
 				_('旁路由 '),
 				E('code', {}, cfg.next_hop || '-')
 			]),
-			pb.tag(arpOk ? _('ARP 一致') : (rt.peer_mac ? _('ARP 不一致') : _('ARP 未解析')),
+			pb.tag(arpOk ? _('ARP 一致') : (nb.mac ? _('ARP 不一致') : _('ARP 未解析')),
 				arpOk ? '#2e7d32' : '#ef6c00'),
 			pb.tag(cfg.bypass_dns_redirect == 1 ? _('DNS 绕过：开') : _('DNS 绕过：关'),
 				cfg.bypass_dns_redirect == 1 ? '#2e7d32' : '#607d8b')
