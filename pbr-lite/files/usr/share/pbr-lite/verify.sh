@@ -185,12 +185,12 @@ if [ "${ENABLED:-0}" = '1' ]; then
             || warn '已启用 bypass_offload 但 forward 链未见 ct mark 跳过规则'
     fi
     if [ "$BYPASS_DNS" = '1' ]; then
-        if nft list chain inet fw4 dstnat_lan >/dev/null 2>&1; then
+        if nft list chain inet fw4 dstnat 2>/dev/null | grep -q 'jump dstnat_lan'; then
             nft list chain inet fw4 dstnat_lan 2>/dev/null | grep -q 'pbr-lite: bypass dns redirect' \
-                && ok '分流设备绕过主路由 DNS 劫持规则在位' \
+                && ok '分流设备绕过主路由 DNS 劫持规则在位（dstnat 已挂载 dstnat_lan）' \
                 || warn '已启用 bypass_dns_redirect 但 dstnat_lan 未见绕过规则'
         else
-            ok 'dstnat_lan 链不存在（系统未开 DNS 劫持，无需绕过）'
+            ok 'dstnat 未挂载 dstnat_lan（系统未开 LAN 端口/DNS 劫持，绕过规则已安全待机）'
         fi
     fi
 else

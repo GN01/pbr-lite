@@ -25,9 +25,10 @@ load_conf() {
 	"$CONF_EXPORT" >/dev/null 2>&1 || { log "conf-export.sh 失败"; return 1; }
 	[ -f "$RUNTIME_CONF" ] || { log "$RUNTIME_CONF 不存在"; return 1; }
 	. "$RUNTIME_CONF"
-	[ -n "${NEXT_HOP:-}" ] || { log "next_hop 为空"; return 1; }
-	[ -n "${TABLE_ID:-}" ] || { log "table_id 为空"; return 1; }
+	[ -n "${NEXT_HOP:-}" ]    || { log "next_hop 为空"; return 1; }
+	[ -n "${TABLE_ID:-}" ]    || { log "table_id 为空"; return 1; }
 	[ -n "${MATCH_VALUE:-}" ] || { log "match_value 为空"; return 1; }
+	[ -n "${LAN_DEV:-}" ]     || { log "lan_dev 为空"; return 1; }
 	return 0
 }
 

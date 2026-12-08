@@ -116,7 +116,7 @@ return view.extend(pb.settingsPage({
 		o = s.option(form.Flag, 'bypass_dns_redirect', _('绕过主路由 DNS 劫持'));
 		o.default = '0';
 		o.rmempty = false;
-		o.description = _('放行上述设备的公网 53 端口查询，避免被主路由 DNS 劫持截回。');
+		o.description = _('仅放行上述设备发往公网的 53 端口查询（高于系统 Intercept-DNS）；若需直接让设备 DNS 指向同网段旁路由，请在 OpenWrt「DHCP/DNS → 静态租约」配置 Option 6（二层直达，不经过主路由）。');
 
 		// ---------------- 直连白名单
 		s = m.section(form.NamedSection, 'direct', 'direct', _('直连白名单'));
