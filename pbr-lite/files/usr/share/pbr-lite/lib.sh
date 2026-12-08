@@ -5,7 +5,7 @@
 # 数千条 CIDR 的合并与遍历只发生在 awk 里（见 gen-direct.awk）。
 
 PL_TAG='pbr-lite'
-PL_VERSION='2.3.1'
+PL_VERSION='2.3.2'
 PL_UCI='pbr-lite'
 
 PL_CONFDIR='/usr/share/pbr-lite'
