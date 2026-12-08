@@ -188,18 +188,11 @@ echo '17 4 * * * /usr/sbin/pbr-lite-update' >> /etc/crontabs/root
 
 **开启全量 Redirect 需接受的 4 个取舍**：
 1. **前提严格**：旁路由（如 dae/NAS）必须已设 `send_redirects=0` 且对转发流量做 SNAT，防止回程/二次重定向异常。
-2. **规则切换滞后**：客户端会将重定向记入目标缓存（Windows 可通过 `netsh interface ipv4 show destinationcache` 查看，缓存约 10 分钟），期间关闭 `pbr-lite` 或新增直连白名单不会立刻生效（Windows 可运行 `netsh interface ipv4 delete destinationcache` 立即清理）。
-3. **终端差异**：Windows、默认 Linux/macOS 会采纳，但 PS5 与部分手机（iOS/Android）会忽略并继续走主路由。
+2. **规则切换滞后**：客户端会将重定向记入目标缓存（Windows 可通过 `netsh interface ipv4 show destinationcache` 查看，默认滑动空闲超时 10 分钟，持续连接/网页未关会不断续期），期间关闭 `pbr-lite` 或新增直连白名单不会立刻生效（Windows 可运行 `netsh interface ipv4 delete destinationcache` 立即清理）。
+3. **终端差异与退避调优**：Windows、默认 Linux/macOS 会采纳，但 PS5 与部分手机（iOS/Android）会忽略并继续走主路由；若内网有较多忽略 Redirect 的移动设备，建议将 `redirect_load` 设为 `2~5`、`redirect_silence` 设为 `200~5120` 以启用指数退避，减少无效 ICMP 发包。
 4. **统计失真**：主路由侧只看到首包，LuCI 概览页的「代理打标计数 / 快路径命中率」不再代表真实代理流量。
 
-> **结论**：日常使用推荐保持 `pbr-lite` 默认的 **`send_redirects=0`**（可控、一致、统计准）；仅当单臂主路由 CPU 成为大流量上传瓶颈且明确接受上述取舍时，再在主路由按需放开以下运行态参数：
-> ```sh
-> sysctl -w net.ipv4.conf.br-lan.send_redirects=1
-> sysctl -w net.ipv4.route.redirect_number=10000
-> sysctl -w net.ipv4.route.redirect_load=0
-> sysctl -w net.ipv4.route.redirect_silence=1
-> ```
-> （恢复默认：改回 `0 / 9 / 5 / 5120` 或重启 `pbr-lite` 即可。）
+> **v2.3.0 起已正式配置化**：日常默认维持 **`route.send_redirects=0`**（关闭并自动还原内核默认 `9 / 5 / 5120`）；如需开启，直接在 LuCI **高级设置 → 路由层** 打开「允许单臂 ICMP Redirect」并按需微调联动显示的 `redirect_number`（默认 `10000`）、`redirect_load`（默认 `0`）、`redirect_silence`（默认 `1`），仅重装路由层 **约 1 秒生效**（不重建 nft、不 reload fw4）。
 
 ## LuCI 界面
 

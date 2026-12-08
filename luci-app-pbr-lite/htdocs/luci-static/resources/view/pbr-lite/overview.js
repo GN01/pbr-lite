@@ -303,7 +303,10 @@ return view.extend({
 				cfg.enabled == 1 ? badge(_('分流：开'), 'ok') : badge(_('分流：关'), 'idle'),
 				cfg.guard == 1 ? badge(_('循环兜底：开'), 'ok') : badge(_('循环兜底：关'), 'idle'),
 				cfg.bypass_offload == 1 ? badge(_('跳过 offload：开'), 'accent') : badge(_('跳过 offload：关'), 'warn'),
-				cfg.bypass_dns_redirect == 1 ? badge(_('绕过 DNS 劫持：开'), 'accent') : badge(_('绕过 DNS 劫持：关'), 'idle')
+				cfg.bypass_dns_redirect == 1 ? badge(_('绕过 DNS 劫持：开'), 'accent') : badge(_('绕过 DNS 劫持：关'), 'idle'),
+				cfg.send_redirects == 1
+					? badge(_('ICMP Redirect：开 (%s)').format(fmtNum(rt.out_redirects || 0)), 'warn')
+					: badge(_('ICMP Redirect：关'), 'idle')
 			])),
 			row(_('走代理的源地址'), pb.chips(cfg.src_addrs)),
 			row(_('旁路由'), [

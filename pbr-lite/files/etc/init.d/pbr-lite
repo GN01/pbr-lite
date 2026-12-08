@@ -39,11 +39,21 @@ install_routes() {
 		printf '%s %s\n' "$TABLE_ID" "$TABLE_NAME" >> /etc/iproute2/rt_tables
 	fi
 
-	# 同 LAN 单臂策略路由时关闭 ICMP Redirect：
-	# 路由器从 br-lan 收包再转发给同网段旁路由，默认会向客户端发 ICMP redirect，
-	# 引起 Windows/macOS/iOS 路由缓存震荡或首包异常（AN7581 实测 1.5s 连发 5 条）。
+	# 同 LAN 单臂策略路由的 ICMP Redirect 控制：
+	# 默认关闭（SEND_REDIRECTS=0），避免客户端缓存旧路径导致切换滞后与跨端不一致；
+	# 若显式开启（SEND_REDIRECTS=1），仅在 LAN_DEV 放开并应用 3 个限流参数，同时保持 all=0 不影响其他口。
 	sysctl -w net.ipv4.conf.all.send_redirects=0 >/dev/null 2>&1
-	sysctl -w "net.ipv4.conf.${LAN_DEV}.send_redirects=0" >/dev/null 2>&1
+	if [ "${SEND_REDIRECTS:-0}" = '1' ]; then
+		sysctl -w "net.ipv4.conf.${LAN_DEV}.send_redirects=1" >/dev/null 2>&1
+		sysctl -w "net.ipv4.route.redirect_number=${REDIRECT_NUMBER:-10000}" >/dev/null 2>&1
+		sysctl -w "net.ipv4.route.redirect_load=${REDIRECT_LOAD:-0}" >/dev/null 2>&1
+		sysctl -w "net.ipv4.route.redirect_silence=${REDIRECT_SILENCE:-1}" >/dev/null 2>&1
+	else
+		sysctl -w "net.ipv4.conf.${LAN_DEV}.send_redirects=0" >/dev/null 2>&1
+		sysctl -w net.ipv4.route.redirect_number=9 >/dev/null 2>&1
+		sysctl -w net.ipv4.route.redirect_load=5 >/dev/null 2>&1
+		sysctl -w net.ipv4.route.redirect_silence=5120 >/dev/null 2>&1
+	fi
 
 	# 预热 ARP：开机时邻居表是空的。装路由本身不依赖 ping 结果 ——
 	# next_hop 真挂了就该 fail-close（丢包），而不是悄悄退回主表走真实宽带出口。

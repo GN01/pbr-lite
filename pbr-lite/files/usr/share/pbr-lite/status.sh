@@ -36,6 +36,10 @@ fi
 . "$PL_CONF"
 BYPASS_DNS="${BYPASS_DNS:-0}"
 BYPASS_OFFLOAD="${BYPASS_OFFLOAD:-1}"
+SEND_REDIRECTS="${SEND_REDIRECTS:-0}"
+REDIRECT_NUMBER="${REDIRECT_NUMBER:-10000}"
+REDIRECT_LOAD="${REDIRECT_LOAD:-0}"
+REDIRECT_SILENCE="${REDIRECT_SILENCE:-1}"
 
 # ---------------------------------------------------------------- include 文件
 fe=0; ib=0; il=0
@@ -145,6 +149,10 @@ pl_detect_offload
 offload="$PL_OFFLOAD"
 offload_detail="$PL_OFFLOAD_DETAIL"
 
+# ICMP Redirect 累计发出数
+out_redirects=$(awk '/^Icmp:/{if(NR==p+1){for(i=1;i<=NF;i++) if(h[i]=="OutRedirects") print $i+0} else {p=NR; split($0,h)}}' /proc/net/snmp 2>/dev/null)
+out_redirects=${out_redirects:-0}
+
 # ---------------------------------------------------------------- 输出
 if [ "$JSON" = '1' ]; then
     printf '{"ok":true,"ts":%s,"version":"%s",' "$(pl_now)" "$PL_VERSION"
@@ -153,8 +161,8 @@ if [ "$JSON" = '1' ]; then
         "$(pl_jesc "$NEXT_HOP")" "$(pl_jesc "$LAN_DEV")"
     printf '"mark_value":"%s","mark_keep_mask":"%s","mark_match_mask":"%s",' \
         "$MARK_VALUE" "$MARK_MASK" "$MATCH_MASK"
-    printf '"table_id":"%s","table_name":"%s","pref":"%s","bypass_offload":%s,' \
-        "$TABLE_ID" "$TABLE_NAME" "$PREF" "${BYPASS_OFFLOAD:-1}"
+    printf '"table_id":"%s","table_name":"%s","pref":"%s","bypass_offload":%s,"send_redirects":%s,"redirect_number":%s,"redirect_load":%s,"redirect_silence":%s,' \
+        "$TABLE_ID" "$TABLE_NAME" "$PREF" "${BYPASS_OFFLOAD:-1}" "${SEND_REDIRECTS:-0}" "${REDIRECT_NUMBER:-10000}" "${REDIRECT_LOAD:-0}" "${REDIRECT_SILENCE:-1}"
     printf '"src_url":"%s","min_entries":%s,"max_drift":%s,"direct_entries":%s,' \
         "$(pl_jesc "$SRC_URL")" "${MIN_ENTRIES:-0}" "${MAX_DRIFT:-0}" "$dcount"
     printf '"set_src":"%s","set_dst":"%s"},' "$SET_SRC" "$SET_DST"
@@ -162,8 +170,8 @@ if [ "$JSON" = '1' ]; then
         "$([ -f "$INCLUDE" ] && echo 1 || echo 0)" "$ib" "$il" "$fe"
     printf '"set_loaded":%s,"kernel_entries":%s,"consistent":%s,"rules":%s,"jump_ok":%s,"src_hash":%s,' \
         "$kset_ok" "$kc" "$consistent" "$rl" "$([ "$_jmp" -ge 1 ] && echo 1 || echo 0)" "$src_hash"
-    printf '"rule_ok":%s,"route_ok":%s,"offload":"%s","offload_detail":"%s"},' \
-        "$rule_ok" "$route_ok" "$(pl_jesc "$offload")" "$(pl_jesc "$offload_detail")"
+    printf '"rule_ok":%s,"route_ok":%s,"offload":"%s","offload_detail":"%s","out_redirects":%s},' \
+        "$rule_ok" "$route_ok" "$(pl_jesc "$offload")" "$(pl_jesc "$offload_detail")" "$out_redirects"
     printf '"counters":{"mark_packets":%s,"mark_bytes":%s,"fast_packets":%s,"fast_bytes":%s,"direct_fast_packets":%s,"direct_fast_bytes":%s,"guard_packets":%s,"guard_bytes":%s},' \
         "$mark_pk" "$mark_by" "$fast_pk" "$fast_by" "$dfast_pk" "$dfast_by" "$guard_pk" "$guard_by"
     printf '"route":{"rule":"%s","default":"%s"},' \
@@ -178,7 +186,7 @@ fi
 
 # 人类可读
 echo "pbr-lite $PL_VERSION"
-echo "  开关        : enabled=$ENABLED guard=$GUARD bypass_offload=$BYPASS_OFFLOAD bypass_dns=$BYPASS_DNS  开机自启=$svc_enabled"
+echo "  开关        : enabled=$ENABLED guard=$GUARD bypass_offload=$BYPASS_OFFLOAD bypass_dns=$BYPASS_DNS send_redirects=$SEND_REDIRECTS  开机自启=$svc_enabled"
 echo "  源地址      : $SRC_ADDRS"
 echo "  旁路由      : $NEXT_HOP ($DAE_MAC) via $LAN_DEV"
 echo "  数据一致性  : 直连集合 文件 $fe 条 / 内核 $kc 条 $([ "$consistent" = '1' ] && echo '✅' || echo '❌')"

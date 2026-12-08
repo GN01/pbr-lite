@@ -391,10 +391,22 @@ _cr=$(crontab -l 2>/dev/null | grep -c 'pbr-lite-update')
 [ "$_cr" -ge 1 ] && ok 'cron 已登记 pbr-lite-update' || warn 'cron 里没有 pbr-lite-update（列表会停在当前版本）'
 
 _sr=$(cat "/proc/sys/net/ipv4/conf/${LAN_DEV}/send_redirects" 2>/dev/null || echo '?')
-if [ "$_sr" = '0' ]; then
-    ok "${LAN_DEV} send_redirects=0（已关闭单臂 ICMP 重定向）"
-elif [ "$_sr" = '1' ]; then
-    warn "${LAN_DEV} send_redirects=1：同 LAN 策略路由会向客户端发 ICMP Redirect（跑 /etc/init.d/pbr-lite restart 自动关闭）"
+if [ "${SEND_REDIRECTS:-0}" = '1' ]; then
+    _rn=$(cat /proc/sys/net/ipv4/route/redirect_number 2>/dev/null || echo '?')
+    _rl=$(cat /proc/sys/net/ipv4/route/redirect_load 2>/dev/null || echo '?')
+    _rs=$(cat /proc/sys/net/ipv4/route/redirect_silence 2>/dev/null || echo '?')
+    if [ "$_sr" = '1' ] && [ "$_rn" = "${REDIRECT_NUMBER:-10000}" ] \
+       && [ "$_rl" = "${REDIRECT_LOAD:-0}" ] && [ "$_rs" = "${REDIRECT_SILENCE:-1}" ]; then
+        ok "${LAN_DEV} send_redirects=1（已按配置开启单臂 Redirect：number=${_rn} load=${_rl} silence=${_rs}，须确保旁路由关闭 send_redirects 且已做 SNAT）"
+    else
+        warn "${LAN_DEV} send_redirects 内核参数（sr=${_sr} num=${_rn} load=${_rl} sil=${_rs}）与配置不一致，跑 /etc/init.d/pbr-lite restart 同步"
+    fi
+else
+    if [ "$_sr" = '0' ]; then
+        ok "${LAN_DEV} send_redirects=0（已关闭单臂 ICMP 重定向）"
+    elif [ "$_sr" = '1' ]; then
+        warn "${LAN_DEV} send_redirects=1：同 LAN 策略路由会向客户端发 ICMP Redirect（跑 /etc/init.d/pbr-lite restart 自动关闭）"
+    fi
 fi
 
 pl_detect_offload

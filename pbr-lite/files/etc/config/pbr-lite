@@ -70,6 +70,13 @@ config route 'route'
 	# 同 LAN 单臂拓扑下强烈建议开启（避免 HFO/PPE/NSS 缓存错误 MAC）；
 	# 若旁路由接独立物理口/独立子网可关闭以尝试全链路硬件卸载。
 	option bypass_offload '1'
+	# 单臂 ICMP Redirect：默认关闭（0），让规则切换即时生效、跨终端行为一致。
+	# 仅在旁路由已设 send_redirects=0 且已开启 SNAT 时，可按需开启（1）以将支持
+	# Redirect 的终端（如 Windows/Linux）代理上行卸载到二层直奔旁路由。
+	option send_redirects '0'
+	option redirect_number '10000'
+	option redirect_load '0'
+	option redirect_silence '1'
 
 # ---------------------------------------------------------------- 兜底
 # 关掉后：旁路由挂掉时，本该被代理的包会在路由器与旁路由之间来回转发到 TTL 耗尽。

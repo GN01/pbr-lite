@@ -50,7 +50,12 @@ return view.extend(pb.settingsPage({
 			pb.tag(rt.offload_detail || _('软件转发'),
 				rt.offload_detail ? '#5ea69b' : '#607d8b'),
 			pb.tag(cfg.bypass_offload == 1 ? _('跳过 offload：开') : _('跳过 offload：关'),
-				cfg.bypass_offload == 1 ? '#2e7d32' : '#607d8b')
+				cfg.bypass_offload == 1 ? '#2e7d32' : '#607d8b'),
+			pb.tag(cfg.send_redirects == 1
+				? _('ICMP Redirect：开（已发 %s）').format(
+					String(+(rt.out_redirects || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ','))
+				: _('ICMP Redirect：关'),
+				cfg.send_redirects == 1 ? '#ef6c00' : '#607d8b')
 		];
 
 		var strip = E('div', {
@@ -113,6 +118,32 @@ return view.extend(pb.settingsPage({
 		o.default = '1';
 		o.rmempty = false;
 		o.description = _('仅打标连接跳过卸载，不影响国内直连吃硬件加速；同 LAN 单臂建议开启。');
+
+		o = s.option(form.Flag, 'send_redirects', _('允许单臂 ICMP Redirect'));
+		o.default = '0';
+		o.rmempty = false;
+		o.description = _('开启后允许 LAN 口发送 ICMP Redirect，将支持重定向的终端（如 Windows/Linux）代理上行二层直连旁路由，省去主路由发夹弯转发；前提是旁路由侧已设 send_redirects=0 且已做 SNAT。');
+
+		o = s.option(form.Value, 'redirect_number', _('Redirect 次数上限'));
+		o.default = '10000';
+		o.rmempty = false;
+		o.datatype = 'range(1,1000000)';
+		o.depends('send_redirects', '1');
+		o.description = _('内核 net.ipv4.route.redirect_number（默认 10000；Linux 原生默认仅 9，达到上限后将静默停止发送）。');
+
+		o = s.option(form.Value, 'redirect_load', _('Redirect 退避基数'));
+		o.default = '0';
+		o.rmempty = false;
+		o.datatype = 'range(0,100000)';
+		o.depends('send_redirects', '1');
+		o.description = _('内核 net.ipv4.route.redirect_load（单位 jiffies，默认 0 不限速；若内网有较多忽略 Redirect 的手机/主机，可设 2~5 启用指数退避减少无效 ICMP 发包）。');
+
+		o = s.option(form.Value, 'redirect_silence', _('Redirect 静默周期'));
+		o.default = '1';
+		o.rmempty = false;
+		o.datatype = 'range(1,1000000)';
+		o.depends('send_redirects', '1');
+		o.description = _('内核 net.ipv4.route.redirect_silence（单位 jiffies，默认 1；配合退避基数设为 2~5 时建议改用 200~5120 复位计数）。');
 
 		// ---------------- nft 对象
 		s = m.section(form.NamedSection, 'nft', 'nft', _('nft 对象'));

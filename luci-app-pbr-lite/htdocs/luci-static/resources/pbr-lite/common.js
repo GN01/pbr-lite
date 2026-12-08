@@ -255,7 +255,10 @@ var CSS = [
 	'  border:1px solid rgba(127,127,127,.18);border-left:3px solid var(--pb-c,#2e7d32)}',
 	'.pbrlite .pb-hint-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px}',
 	'.pbrlite .pb-hint-chips{display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin-top:8px}',
-	'.pbrlite .pb-hint-note{margin-top:6px;font-size:11.5px;color:var(--pb-muted);line-height:1.5}'
+	'.pbrlite .pb-hint-note{margin-top:6px;font-size:11.5px;color:var(--pb-muted);line-height:1.5}',
+	'/* 修复暗黑主题下 toggle 开关未勾选选择器优先级盖过 :checked 绿色的问题 */',
+	'html[data-darkmode="true"] .pbrlite .cbi-value-field > .cbi-checkbox > input[type="checkbox"]:checked::before{',
+	'  background:#25b865}'
 ].join('\n');
 
 function ensureStyle() {
@@ -298,7 +301,11 @@ var FIELDS = [
 	{ key: 'route.table_id',          sect: 'route',  opt: 'table_id',            exp: 'TABLE_ID',       def: '250',            r: 'rule',    label: '路由表号' },
 	{ key: 'route.table_name',        sect: 'route',  opt: 'table_name',          exp: 'TABLE_NAME',     def: 'pbrlite',        r: 'rule',    label: '路由表名' },
 	{ key: 'route.pref',              sect: 'route',  opt: 'pref',                exp: 'PREF',           def: '28000',          r: 'rule',    label: '规则优先级' },
-	{ key: 'route.bypass_offload',    sect: 'route',  opt: 'bypass_offload',      exp: 'BYPASS_OFFLOAD', def: '1',              r: 'include', label: '跳过 flow offload', flag: true }
+	{ key: 'route.bypass_offload',    sect: 'route',  opt: 'bypass_offload',      exp: 'BYPASS_OFFLOAD', def: '1',              r: 'include', label: '跳过 flow offload', flag: true },
+	{ key: 'route.send_redirects',    sect: 'route',  opt: 'send_redirects',      exp: 'SEND_REDIRECTS', def: '0',              r: 'rule',    label: '允许 ICMP Redirect', flag: true },
+	{ key: 'route.redirect_number',   sect: 'route',  opt: 'redirect_number',     exp: 'REDIRECT_NUMBER',def: '10000',          r: 'rule',    label: 'Redirect 次数上限', depFlag: 'route.send_redirects' },
+	{ key: 'route.redirect_load',     sect: 'route',  opt: 'redirect_load',       exp: 'REDIRECT_LOAD',  def: '0',              r: 'rule',    label: 'Redirect 退避基数', depFlag: 'route.send_redirects' },
+	{ key: 'route.redirect_silence',  sect: 'route',  opt: 'redirect_silence',    exp: 'REDIRECT_SILENCE',def: '1',             r: 'rule',    label: 'Redirect 静默周期', depFlag: 'route.send_redirects' }
 ];
 
 // ---------------------------------------------------------------- 卡片
@@ -375,6 +382,10 @@ function chips(str) {
 }
 
 // ---------------------------------------------------------------- 格式化
+function fmtNum(n) {
+	return String(+n || 0).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
 function fmtBytes(n) {
 	n = +n || 0;
 
@@ -997,7 +1008,7 @@ function settingsPage(opts) {
 		// 从表单收集「值 → 配置文件里的样子」。
 		// 只提交本页渲染的分节 —— 别的分节读出来是空的，一起提交等于清空。
 		collect: function() {
-			var m = this.map, out = {};
+			var self = this, m = this.map, out = {};
 			var root = this.root || document;
 
 			return m.parse().then(function() {
@@ -1015,6 +1026,16 @@ function settingsPage(opts) {
 						out[f.key] = el ? (el.checked ? '1' : '0')
 							: ((m.data.get('pbr-lite', f.sect, f.opt) == '1') ? '1' : '0');
 
+						return;
+					}
+
+					// 依赖某个开关显示的项：开关关闭时 LuCI parse() 会将其隐藏并从 data 中移除，
+					// 这里沿用当前生效值（或默认值），避免提交空串触发后端校验失败或误报变更。
+					if (f.depFlag && out[f.depFlag] !== '1') {
+						var keep = (self.live && self.live[f.exp] != null && self.live[f.exp] !== '')
+							? String(self.live[f.exp]) : f.def;
+
+						out[f.key] = keep;
 						return;
 					}
 
@@ -1159,6 +1180,7 @@ var API = {
 	tag:          tag,
 	banner:       banner,
 	chips:        chips,
+	fmtNum:       fmtNum,
 	fmtBytes:     fmtBytes,
 	fmtTime:      fmtTime,
 	fmtDur:       fmtDur,

@@ -99,7 +99,11 @@ const SPEC = {
 	'route.table_id':          { kind: 'int',   label: '路由表号', min: 1,     max: 252 },
 	'route.table_name':        { kind: 'rname', label: '路由表名' },
 	'route.pref':              { kind: 'int',   label: '规则优先级', min: 1,   max: 32765 },
-	'route.bypass_offload':    { kind: 'bool',  label: '跳过 flow offload' }
+	'route.bypass_offload':    { kind: 'bool',  label: '跳过 flow offload' },
+	'route.send_redirects':    { kind: 'bool',  label: '允许 ICMP Redirect' },
+	'route.redirect_number':   { kind: 'int',   label: 'Redirect 次数上限', min: 1, max: 1000000 },
+	'route.redirect_load':     { kind: 'int',   label: 'Redirect 退避基数', min: 0, max: 100000 },
+	'route.redirect_silence':  { kind: 'int',   label: 'Redirect 静默周期', min: 1, max: 1000000 }
 };
 
 function v4(s) {

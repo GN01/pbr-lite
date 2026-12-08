@@ -64,6 +64,11 @@ TABLE_NAME=$(d route.table_name 'pbrlite')
 PREF=$(d route.pref '28000')
 BYPASS_OFFLOAD=$(d route.bypass_offload '1')
 [ "$BYPASS_OFFLOAD" = '1' ] || BYPASS_OFFLOAD=0
+SEND_REDIRECTS=$(d route.send_redirects '0')
+[ "$SEND_REDIRECTS" = '1' ] || SEND_REDIRECTS=0
+REDIRECT_NUMBER=$(d route.redirect_number '10000')
+REDIRECT_LOAD=$(d route.redirect_load '0')
+REDIRECT_SILENCE=$(d route.redirect_silence '1')
 
 # ---- 派生：ip rule 的 fwmark 值/掩码，从 MARK_MASK 反推 ----
 # 这两个值以前在 init.d 里硬编码，和 nft 的 MARK_MASK 是「同一件事的两个写法」，
@@ -112,6 +117,10 @@ mv -f "${DIRECT_OUT}.tmp" "$DIRECT_OUT" || die "写入 $DIRECT_OUT 失败"
     echo "TABLE_NAME='$TABLE_NAME'"
     echo "PREF='$PREF'"
     echo "BYPASS_OFFLOAD='$BYPASS_OFFLOAD'"
+    echo "SEND_REDIRECTS='$SEND_REDIRECTS'"
+    echo "REDIRECT_NUMBER='$REDIRECT_NUMBER'"
+    echo "REDIRECT_LOAD='$REDIRECT_LOAD'"
+    echo "REDIRECT_SILENCE='$REDIRECT_SILENCE'"
     echo "DIRECT_DST='$DIRECT_DST'"
     echo "DIRECT_FILE='$DIRECT_OUT'"
 } > "${OUT}.tmp" || die "无法写 $OUT"

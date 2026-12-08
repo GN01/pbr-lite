@@ -137,8 +137,9 @@ _plan() {
 	          SET_SRC SET_DST INCLUDE DIRECT_DST BYPASS_OFFLOAD; do
 		_pk_same "$_k" || { _need_update=1; _changed="$_changed $_k"; }
 	done
-	# 路由层相关：只影响 ip rule 与表 250，不需要碰 nft
-	for _k in NEXT_HOP LAN_DEV TABLE_ID TABLE_NAME PREF MATCH_VALUE MATCH_MASK; do
+	# 路由层相关：只影响 ip rule / 路由表 / sysctl，不需要碰 nft
+	for _k in NEXT_HOP LAN_DEV TABLE_ID TABLE_NAME PREF MATCH_VALUE MATCH_MASK \
+	          SEND_REDIRECTS REDIRECT_NUMBER REDIRECT_LOAD REDIRECT_SILENCE; do
 		_pk_same "$_k" || { _need_restart=1; _changed="$_changed $_k"; }
 	done
 	# 列表来源：只有下次下载才用到，但它变了就说明用户想换源，顺手拉一次
