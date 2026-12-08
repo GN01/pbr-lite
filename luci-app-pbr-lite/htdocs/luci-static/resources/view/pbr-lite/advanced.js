@@ -38,7 +38,7 @@ return view.extend(pb.settingsPage({
 			_('数据面约定值与旁路由及 fw4 强耦合；修改打标值需输入 CONFIRM 确认。'));
 
 		var items = [
-			pb.tag(_('当前生效参数'), '#5ea69b'),
+			pb.tag(_('当前生效参数'), 'accent'),
 			E('span', { 'class': 'pb-muted' }, [
 				_('打标 '),
 				E('code', {}, (live.MARK_VALUE || cfg.mark_value || '0x010000') + ' / ' + (live.MARK_MASK || '0xff00ffff'))
@@ -48,19 +48,19 @@ return view.extend(pb.settingsPage({
 				E('code', {}, 'table ' + (cfg.table_id || '250') + ' (' + (cfg.table_name || 'pbrlite') + ') · pref ' + (live.PREF || '28000'))
 			]),
 			pb.tag(rt.offload_detail || _('软件转发'),
-				rt.offload_detail ? '#5ea69b' : '#607d8b'),
+				rt.offload_detail ? 'accent' : 'idle'),
 			pb.tag(cfg.bypass_offload == 1 ? _('跳过 offload：开') : _('跳过 offload：关'),
-				cfg.bypass_offload == 1 ? '#2e7d32' : '#607d8b'),
+				cfg.bypass_offload == 1 ? 'ok' : 'idle'),
 			pb.tag(cfg.send_redirects == 1
 				? _('ICMP Redirect：开（已发 %s）').format(
 					String(+(rt.out_redirects || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ','))
 				: _('ICMP Redirect：关'),
-				cfg.send_redirects == 1 ? '#ef6c00' : '#607d8b')
+				cfg.send_redirects == 1 ? 'warn' : 'idle')
 		];
 
 		var strip = E('div', {
 			'class': 'pb-strip',
-			'style': '--pb-c:#5ea69b'
+			'style': '--pb-c:var(--pb-c-accent)'
 		}, [
 			E('div', { 'class': 'pb-strip-items' }, items)
 		]);

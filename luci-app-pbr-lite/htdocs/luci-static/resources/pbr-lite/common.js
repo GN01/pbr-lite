@@ -36,13 +36,22 @@ var CSS = [
 	'   --cbiline_color:   分隔线简写（"1px solid <色>"）',
 	'   缺了就退回中性半透明，绝不再 fallback 到写死 #fff ---- */',
 	'.pbrlite{',
-	'  --pb-accent:var(--active_color,#5ea69b);',
+	'  --pb-accent:var(--active_color,#0f766e);',
 	'  --pb-card-bg:var(--sectionbg_color,rgba(127,127,127,.06));',
 	'  --pb-subtle:var(--inputbg_color,rgba(127,127,127,.08));',
 	'  --pb-line:var(--cbiline_color,1px solid rgba(127,127,127,.14));',
-	'  --pb-muted:rgba(0,0,0,.54)}',
+	'  --pb-muted:rgba(0,0,0,.56);',
+	'  /* 语义色（浅色背景均满足 WCAG AA ≥ 4.5:1） */',
+	'  --pb-c-ok:#1f6f26;--pb-c-accent:#0f766e;--pb-c-warn:#b45309;',
+	'  --pb-c-err:#b91c1c;--pb-c-idle:#475569;--pb-c-info:#1d4ed8}',
 	'@media (prefers-color-scheme:dark){',
-	'  .pbrlite{--pb-muted:rgba(255,255,255,.62)}}',
+	'  .pbrlite{--pb-muted:rgba(255,255,255,.68);',
+	'    /* 暗色背景（~#1e1e1e）均满足 WCAG AA/AAA（6.8:1 ~ 11.8:1） */',
+	'    --pb-c-ok:#6ee7b7;--pb-c-accent:#5eead4;--pb-c-warn:#fbbf24;',
+	'    --pb-c-err:#f87171;--pb-c-idle:#cbd5e1;--pb-c-info:#93c5fd}}',
+	'html[data-darkmode="true"] .pbrlite{--pb-muted:rgba(255,255,255,.68);',
+	'  --pb-c-ok:#6ee7b7;--pb-c-accent:#5eead4;--pb-c-warn:#fbbf24;',
+	'  --pb-c-err:#f87171;--pb-c-idle:#cbd5e1;--pb-c-info:#93c5fd}',
 	'/* ---- 顶部状态控制栏（致敬 ssrplus 一眼可见运行态 + 快捷操作） ---- */',
 	'.pbrlite .pb-hero{display:flex;align-items:center;justify-content:space-between;',
 	'  gap:14px;flex-wrap:wrap;padding:14px 18px;margin:0 0 14px;',
@@ -145,37 +154,40 @@ var CSS = [
 	'@media (max-width:640px){',
 	'  .pbrlite table.pb-kv td{display:block;width:auto !important;border-bottom:0;padding:2px 0}',
 	'  .pbrlite table.pb-kv tr{display:block;padding:6px 0;border-bottom:1px solid rgba(127,127,127,.08)}}',
-	'/* ---- 徽章：语义色由 --pb-c 传入 ---- */',
+	'/* ---- 徽章：语义色由 --pb-c 传入（直接走双套浅/暗 WCAG 达标变量） ---- */',
 	'.pbrlite .pb-badge{display:inline-block;padding:1px 8px;border-radius:999px;',
 	'  font-size:11px;font-weight:600;line-height:1.65;white-space:nowrap;vertical-align:baseline;',
-	'  color:var(--pb-c,#3b82f6);background:rgba(127,127,127,.10);',
+	'  color:var(--pb-c,var(--pb-c-info));background:rgba(127,127,127,.10);',
 	'  border:1px solid rgba(127,127,127,.22)}',
 	'/* ---- 顶部状态条（兼容其它页） ---- */',
 	'.pbrlite .pb-banner{display:flex;align-items:center;gap:10px;',
 	'  padding:10px 14px;margin:0 0 14px;border:1px solid rgba(127,127,127,.16);',
-	'  border-left:3px solid var(--pb-c,#607d8b);border-radius:8px;',
+	'  border-left:3px solid var(--pb-c,var(--pb-c-idle));border-radius:8px;',
 	'  font-size:13px;line-height:1.55;background:rgba(127,127,127,.05)}',
 	'.pbrlite .pb-dot{width:7px;height:7px;border-radius:50%;flex:none;',
-	'  background:var(--pb-c,#607d8b)}',
+	'  background:var(--pb-c,var(--pb-c-idle))}',
 	'@supports (color:color-mix(in srgb,red 50%,white)){',
 	'  .pbrlite .pb-badge{',
-	'    background:color-mix(in srgb,var(--pb-c,#3b82f6) 11%,transparent);',
-	'    border-color:color-mix(in srgb,var(--pb-c,#3b82f6) 28%,transparent)}',
+	'    background:color-mix(in srgb,var(--pb-c,var(--pb-c-info)) 13%,transparent);',
+	'    border-color:color-mix(in srgb,var(--pb-c,var(--pb-c-info)) 32%,transparent)}',
 	'  .pbrlite .pb-banner{',
-	'    background:color-mix(in srgb,var(--pb-c,#607d8b) 7%,transparent);',
-	'    border-color:color-mix(in srgb,var(--pb-c,#607d8b) 22%,transparent)}',
+	'    background:color-mix(in srgb,var(--pb-c,var(--pb-c-idle)) 9%,transparent);',
+	'    border-color:color-mix(in srgb,var(--pb-c,var(--pb-c-idle)) 26%,transparent)}',
 	'  .pbrlite .pb-hero{',
-	'    background:linear-gradient(90deg,color-mix(in srgb,var(--pb-c,#5ea69b) 6%,var(--pb-card-bg)) 0%,var(--pb-card-bg) 42%)}',
+	'    background:linear-gradient(90deg,color-mix(in srgb,var(--pb-c,var(--pb-c-accent)) 7%,var(--pb-card-bg)) 0%,var(--pb-card-bg) 42%)}',
 	'  @media (prefers-color-scheme:dark){',
 	'    .pbrlite .pb-badge{',
-	'      color:color-mix(in srgb,var(--pb-c,#3b82f6) 58%,#fff);',
-	'      background:color-mix(in srgb,var(--pb-c,#3b82f6) 20%,transparent);',
-	'      border-color:color-mix(in srgb,var(--pb-c,#3b82f6) 42%,transparent)}',
+	'      background:color-mix(in srgb,var(--pb-c,var(--pb-c-info)) 16%,transparent);',
+	'      border-color:color-mix(in srgb,var(--pb-c,var(--pb-c-info)) 36%,transparent)}',
 	'    .pbrlite .pb-banner{',
-	'      background:color-mix(in srgb,var(--pb-c,#607d8b) 15%,transparent);',
-	'      border-color:color-mix(in srgb,var(--pb-c,#607d8b) 28%,transparent);',
-	'      border-left-color:color-mix(in srgb,var(--pb-c,#607d8b) 55%,#fff)}',
-	'    .pbrlite .pb-dot,.pbrlite .pb-pulse{background:color-mix(in srgb,var(--pb-c,#607d8b) 60%,#fff)}}}',
+	'      background:color-mix(in srgb,var(--pb-c,var(--pb-c-idle)) 13%,transparent);',
+	'      border-color:color-mix(in srgb,var(--pb-c,var(--pb-c-idle)) 30%,transparent)}}',
+	'  html[data-darkmode="true"] .pbrlite .pb-badge{',
+	'    background:color-mix(in srgb,var(--pb-c,var(--pb-c-info)) 16%,transparent);',
+	'    border-color:color-mix(in srgb,var(--pb-c,var(--pb-c-info)) 36%,transparent)}',
+	'  html[data-darkmode="true"] .pbrlite .pb-banner{',
+	'    background:color-mix(in srgb,var(--pb-c,var(--pb-c-idle)) 13%,transparent);',
+	'    border-color:color-mix(in srgb,var(--pb-c,var(--pb-c-idle)) 30%,transparent)}}',
 	'/* ---- 内联 code ---- */',
 	'.pbrlite code{font-family:var(--font-mono,ui-monospace,Menlo,Consolas,monospace);',
 	'  font-size:11.5px;font-style:normal;background:rgba(127,127,127,.09);',
@@ -203,13 +215,9 @@ var CSS = [
 	'.pbrlite details li{padding:2px 0;font-size:12px;line-height:1.55}',
 	'/* ---- 杂项 ---- */',
 	'.pbrlite .pb-muted{color:var(--pb-muted)}',
-	'.pbrlite .pb-ok{color:#2e7d32}',
-	'.pbrlite .pb-warn{color:#b45309}',
-	'.pbrlite .pb-err{color:#c62828}',
-	'@media (prefers-color-scheme:dark){',
-	'  .pbrlite .pb-ok{color:#81c995}',
-	'  .pbrlite .pb-warn{color:#ffb74d}',
-	'  .pbrlite .pb-err{color:#ff8a80}}',
+	'.pbrlite .pb-ok{color:var(--pb-c-ok)}',
+	'.pbrlite .pb-warn{color:var(--pb-c-warn)}',
+	'.pbrlite .pb-err{color:var(--pb-c-err)}',
 	'.pbrlite .pb-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}',
 	'/* ---- 子页组件：速览条 / 快捷胶囊 / 现代代码块 / 紧凑表格 / 变更提示 ---- */',
 	'.pbrlite .pb-strip{display:flex;align-items:center;justify-content:space-between;',
@@ -343,25 +351,34 @@ function kv(rows) {
 	return tb;
 }
 
-// 语义色只以 --pb-c 的形式交给 CSS，不在这里拼 rgba。
-// 原因：拼成内联 style 就写死了，暗色主题下没法统一提亮（#2e7d32 的深绿
-// 落在 #1c1c1e 上几乎看不见），而 CSS 里能按 prefers-color-scheme 用
-// color-mix 把色相往白里混。浅色下不吃 color-mix 也有中性灰底兜着。
+// 语义色表：统一引用 CSS 变量（浅色/暗色双套 WCAG AA+ 达标值，同时兼容
+// prefers-color-scheme:dark 与 html[data-darkmode="true"] 手动暗黑主题）。
+var TONE = {
+	ok:     'var(--pb-c-ok)',
+	accent: 'var(--pb-c-accent)',
+	warn:   'var(--pb-c-warn)',
+	err:    'var(--pb-c-err)',
+	idle:   'var(--pb-c-idle)',
+	info:   'var(--pb-c-info)'
+};
+
+function toneColor(c) {
+	return TONE[c] || c || TONE.info;
+}
+
 function tag(text, color) {
 	return E('span', {
 		'class': 'pb-badge',
-		'style': '--pb-c:' + (color || '#3b82f6')
+		'style': '--pb-c:' + toneColor(color)
 	}, text);
 }
 
-// 顶部状态条：kind = ok / warn / err / idle。
+// 顶部状态条：kind = ok / warn / err / idle / accent / info。
 // 用「左侧色条 + 圆点 + 浅底」表达状态，不再用 alert-message 的实心大色块。
 function banner(kind, text) {
-	var COLORS = { ok: '#2e7d32', warn: '#ef6c00', err: '#c62828', idle: '#607d8b' };
-
 	return E('div', {
 		'class': 'pb-banner',
-		'style': '--pb-c:' + (COLORS[kind] || COLORS.idle)
+		'style': '--pb-c:' + (TONE[kind] || TONE.idle)
 	}, [
 		E('span', { 'class': 'pb-dot' }),
 		E('span', {}, text)
@@ -527,13 +544,13 @@ function radiusText(r) {
 
 function radiusColor(r) {
 	if (r.include && r.rule)
-		return '#dc2626';
+		return TONE.err;
 	if (r.include)
-		return '#d97706';
+		return TONE.warn;
 	if (r.rule)
-		return '#2563eb';
+		return TONE.info;
 
-	return '#16a34a';
+	return TONE.ok;
 }
 
 // ---------------------------------------------------------------- 走错走对
@@ -1010,33 +1027,48 @@ function settingsPage(opts) {
 		collect: function() {
 			var self = this, m = this.map, out = {};
 			var root = this.root || document;
+			var pageFields = FIELDS.filter(function(f) { return own.indexOf(f.sect) >= 0; });
+
+			function readFlag(f) {
+				// Flag 有个坑：不勾选时 LuCI 的 write() 是 unset，读回来是 null，
+				// 和「没配置过、用默认值」分不开。所以所有 Flag 开关统一直接看 DOM 勾选状态。
+				// 控件 id 是 widget.cbid.<config>.<section>.<option>
+				var el = root.querySelector('[id="widget.cbid.pbr-lite.%s.%s"]'.format(f.sect, f.opt));
+
+				return el ? (el.checked ? '1' : '0')
+					: ((m.data.get('pbr-lite', f.sect, f.opt) == '1') ? '1' : '0');
+			}
 
 			return m.parse().then(function() {
-				FIELDS.forEach(function(f) {
-					if (own.indexOf(f.sect) < 0)
+				// 第一轮：先收集所有 Flag 开关，确保后续 depFlag 查找与 FIELDS 数组顺序彻底无关。
+				pageFields.forEach(function(f) {
+					if (f.flag)
+						out[f.key] = readFlag(f);
+				});
+
+				// 第二轮：再收集普通项与依赖开关的联动项。
+				pageFields.forEach(function(f) {
+					if (f.flag)
 						return;
-
-					// Flag 有个坑：不勾选时 LuCI 的 write() 是 unset，读回来是 null，
-					// 和「没配置过、用默认值」分不开。所以所有 Flag 开关统一直接看 DOM 勾选状态。
-					if (f.flag) {
-						// 控件 id 是 widget.cbid.<config>.<section>.<option>
-						// （name 是随机生成的 cbXXXXXXXX，认不出来）
-						var el = root.querySelector('[id="widget.cbid.pbr-lite.%s.%s"]'.format(f.sect, f.opt));
-
-						out[f.key] = el ? (el.checked ? '1' : '0')
-							: ((m.data.get('pbr-lite', f.sect, f.opt) == '1') ? '1' : '0');
-
-						return;
-					}
 
 					// 依赖某个开关显示的项：开关关闭时 LuCI parse() 会将其隐藏并从 data 中移除，
-					// 这里沿用当前生效值（或默认值），避免提交空串触发后端校验失败或误报变更。
-					if (f.depFlag && out[f.depFlag] !== '1') {
-						var keep = (self.live && self.live[f.exp] != null && self.live[f.exp] !== '')
-							? String(self.live[f.exp]) : f.def;
+					// 这里显式查已采集的开关值（找不到时兜底按 key 现场读），沿用当前生效值（或默认值），
+					// 避免提交空串触发后端校验失败或误报变更。
+					if (f.depFlag) {
+						var depVal = out[f.depFlag];
 
-						out[f.key] = keep;
-						return;
+						if (depVal === undefined) {
+							var df = FIELDS.filter(function(x) { return x.key === f.depFlag; })[0];
+							depVal = df ? readFlag(df) : '0';
+						}
+
+						if (depVal !== '1') {
+							var keep = (self.live && self.live[f.exp] != null && self.live[f.exp] !== '')
+								? String(self.live[f.exp]) : f.def;
+
+							out[f.key] = keep;
+							return;
+						}
 					}
 
 					var v = m.data.get('pbr-lite', f.sect, f.opt);
@@ -1057,12 +1089,12 @@ function settingsPage(opts) {
 			return this.collect().then(function(values) {
 				var changed = diffFields(values, self.live);
 				var r = radiusOf(changed);
-				var color = changed.length ? radiusColor(r) : '#2e7d32';
+				var color = changed.length ? radiusColor(r) : TONE.ok;
 				var inner = [];
 
 				if (!changed.length) {
 					inner.push(E('div', { 'class': 'pb-hint-head' }, [
-						E('span', { 'class': 'pb-dot', 'style': '--pb-c:#2e7d32' }),
+						E('span', { 'class': 'pb-dot', 'style': '--pb-c:' + TONE.ok }),
 						E('span', { 'class': 'pb-ok' }, _('表单值与当前生效值一致，无需应用'))
 					]));
 				}
@@ -1175,6 +1207,8 @@ function settingsPage(opts) {
 // 类上和 prototype 上 —— 两种情况都能取到，代价只是多一行赋值。
 var API = {
 	FIELDS:       FIELDS,
+	TONE:         TONE,
+	toneColor:    toneColor,
 	card:         card,
 	kv:           kv,
 	tag:          tag,

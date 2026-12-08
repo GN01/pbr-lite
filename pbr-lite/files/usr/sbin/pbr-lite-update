@@ -336,15 +336,6 @@ pl_log "成员抽查通过（${_ni} 直连 ${_no} 境外，含白名单 ${dcount
 [ "$_use_cache" = '1' ] || cp -f "$TMP/cn.txt" "$PL_CNCACHE" 2>/dev/null || pl_log "警告：写 $PL_CNCACHE 失败"
 
 # ---------------------------------------------------------------- 4. 生成 include
-_has_dstnat_lan=0
-if [ "$BYPASS_DNS" = '1' ]; then
-    if nft list chain inet fw4 dstnat_lan >/dev/null 2>&1; then
-        _has_dstnat_lan=1
-    else
-        pl_log "注意：未找到 inet fw4 dstnat_lan 链，跳过 DNS 劫持绕过规则"
-    fi
-fi
-
 gen_include() {
     _out="$1"
     {
@@ -455,9 +446,12 @@ gen_include() {
             echo "insert rule inet fw4 forward meta nfproto ipv4 ct mark & $MATCH_MASK == $MARK_VALUE counter accept comment \"pbr-lite: bypass flow offload\""
         fi
 
-        if [ "$BYPASS_DNS" = '1' ] && [ "$_has_dstnat_lan" = '1' ]; then
+        if [ "$BYPASS_DNS" = '1' ]; then
             echo
-            echo '# 绕过主路由 dstnat_lan 的 53 端口劫持，让分流设备的公网 DNS 查询交由旁路由处理'
+            echo '# 绕过主路由 dstnat_lan 的 53 端口劫持，让分流设备的公网 DNS 查询交由旁路由处理。'
+            echo '# 先幂等 add chain：即使事后关闭主路由所有 LAN redirect 导致 fw4 不再建 dstnat_lan，'
+            echo '# 整批 nft 事务也不会因 insert rule 找不到目标链而连带失败、导致打标规则丢失。'
+            echo "add chain inet fw4 dstnat_lan"
             echo "insert rule inet fw4 dstnat_lan ip saddr @$SET_SRC meta l4proto { tcp, udp } th dport 53 return comment \"pbr-lite: bypass dns redirect\""
         fi
     } > "$_out"

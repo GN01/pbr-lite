@@ -18,11 +18,11 @@ var callLookup = rpc.declare({ object: 'pbr-lite', method: 'lookup_ip', params: 
 var callBundle = rpc.declare({ object: 'pbr-lite', method: 'diag_bundle' });
 
 var VERDICT = {
-	proxy:            { text: '走旁路由', color: '#2563eb' },
-	direct_whitelist: { text: '直连（直连白名单）', color: '#2e7d32' },
-	direct_reserved:  { text: '直连（内网/保留段）', color: '#2e7d32' },
-	direct_cn:        { text: '直连（中国 IP）', color: '#2e7d32' },
-	cn_unknown:       { text: '直连（中国 IP）', color: '#2e7d32' }
+	proxy:            { text: '走旁路由', color: 'info' },
+	direct_whitelist: { text: '直连（直连白名单）', color: 'ok' },
+	direct_reserved:  { text: '直连（内网/保留段）', color: 'ok' },
+	direct_cn:        { text: '直连（中国 IP）', color: 'ok' },
+	cn_unknown:       { text: '直连（中国 IP）', color: 'ok' }
 };
 
 var PRESETS = [
@@ -82,19 +82,19 @@ return view.extend({
 			inc.exists
 				? _('include %s 行 / %s').format((inc.lines || 0).toLocaleString(), pb.fmtBytes(inc.bytes || 0))
 				: _('include 缺失'),
-			inc.exists ? '#5ea69b' : '#c62828'
+			inc.exists ? 'accent' : 'err'
 		);
 
 		return E('div', {
 			'class': 'pb-hero',
-			'style': '--pb-c:#5ea69b'
+			'style': '--pb-c:var(--pb-c-accent)'
 		}, [
 			E('div', { 'class': 'pb-hero-main' }, [
 				E('span', { 'class': 'pb-pulse' }),
 				E('div', { 'class': 'pb-hero-info' }, [
 					E('div', { 'class': 'pb-hero-title' }, [
 						E('span', {}, _('现场诊断')),
-						pb.tag(_('只读安全'), '#2e7d32'),
+						pb.tag(_('只读安全'), 'ok'),
 						this.refs.incMetaBadge
 					]),
 					E('div', { 'class': 'pb-hero-sub' },
@@ -127,7 +127,7 @@ return view.extend({
 				self.refs.incMetaBadge.textContent = inc.exists
 					? _('include %s 行 / %s').format((inc.lines || 0).toLocaleString(), pb.fmtBytes(inc.bytes || 0))
 					: _('include 缺失');
-				self.refs.incMetaBadge.style.setProperty('--pb-c', inc.exists ? '#5ea69b' : '#c62828');
+				self.refs.incMetaBadge.style.setProperty('--pb-c', inc.exists ? 'var(--pb-c-accent)' : 'var(--pb-c-err)');
 			}
 		});
 	},
@@ -208,7 +208,7 @@ return view.extend({
 				return;
 			}
 
-			var v = VERDICT[r.verdict] || { text: r.verdict || '?', color: '#607d8b' };
+			var v = VERDICT[r.verdict] || { text: r.verdict || '?', color: 'idle' };
 			var rows = [];
 
 			rows.push([ _('查询目标'), E('code', {}, ip) ]);

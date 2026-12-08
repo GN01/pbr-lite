@@ -7,7 +7,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=pbr-lite
-PKG_VERSION:=2.3.0
+PKG_VERSION:=2.3.1
 PKG_RELEASE:=1
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=gongweijin <gongweijin@banggood.com>
@@ -28,7 +28,7 @@ define Package/pbr-lite
   CATEGORY:=Network
   TITLE:=Lightweight policy based routing (non-CN traffic via a side router)
   URL:=https://github.com/GN01/pbr-lite
-  DEPENDS:=+nftables +curl +ca-bundle +firewall4 +ip-tiny +kmod-nft-core +kmod-nft-nat
+  DEPENDS:=+nftables +curl +ca-bundle +firewall4 +ip +kmod-nft-core +kmod-nft-nat
   # 架构无关，必须写在 Package 块里。include/package-defaults.mk 的
   # Package/Default 会无条件 PKGARCH:=$(ARCH_PACKAGES)，把顶层的赋值冲掉——
   # 只写顶层的话编出来的包是 Architecture: x86_64，装到 aarch64 路由器上

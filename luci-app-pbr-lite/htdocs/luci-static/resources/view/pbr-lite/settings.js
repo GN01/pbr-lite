@@ -60,21 +60,21 @@ return view.extend(pb.settingsPage({
 		var arpOk = nb.match == 1;
 
 		var items = [
-			pb.tag(on ? _('当前分流：启用') : _('当前分流：停用'), on ? '#2e7d32' : '#607d8b'),
-			pb.tag(_('生效设备：%d 台').format(src.length), src.length ? '#5ea69b' : '#607d8b'),
+			pb.tag(on ? _('当前分流：启用') : _('当前分流：停用'), on ? 'ok' : 'idle'),
+			pb.tag(_('生效设备：%d 台').format(src.length), src.length ? 'accent' : 'idle'),
 			E('span', { 'class': 'pb-muted' }, [
 				_('旁路由 '),
 				E('code', {}, cfg.next_hop || '-')
 			]),
 			pb.tag(arpOk ? _('ARP 一致') : (nb.mac ? _('ARP 不一致') : _('ARP 未解析')),
-				arpOk ? '#2e7d32' : '#ef6c00'),
+				arpOk ? 'ok' : 'warn'),
 			pb.tag(cfg.bypass_dns_redirect == 1 ? _('DNS 绕过：开') : _('DNS 绕过：关'),
-				cfg.bypass_dns_redirect == 1 ? '#2e7d32' : '#607d8b')
+				cfg.bypass_dns_redirect == 1 ? 'ok' : 'idle')
 		];
 
 		return E('div', {
 			'class': 'pb-strip',
-			'style': '--pb-c:' + (on ? '#2e7d32' : '#607d8b')
+			'style': '--pb-c:' + (on ? 'var(--pb-c-ok)' : 'var(--pb-c-idle)')
 		}, [
 			E('div', { 'class': 'pb-strip-items' }, items)
 		]);

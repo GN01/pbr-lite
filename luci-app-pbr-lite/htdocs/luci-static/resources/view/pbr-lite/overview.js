@@ -50,15 +50,15 @@ var callUpdate = rpc.declare({
 });
 
 var COLORS = {
-	ok:     '#2e7d32',
-	accent: '#5ea69b',
-	warn:   '#ef6c00',
-	err:    '#c62828',
-	idle:   '#607d8b'
+	ok:     'var(--pb-c-ok)',
+	accent: 'var(--pb-c-accent)',
+	warn:   'var(--pb-c-warn)',
+	err:    'var(--pb-c-err)',
+	idle:   'var(--pb-c-idle)'
 };
 
 function badge(text, kind) {
-	return pb.tag(text, COLORS[kind] || COLORS.idle);
+	return pb.tag(text, kind || 'idle');
 }
 
 function fmtNum(n) {

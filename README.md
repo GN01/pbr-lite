@@ -40,7 +40,7 @@
 
 - OpenWrt 22.03+ / 23.05+ / 24.10+ / 25.12+（fw4 + nftables）
 - 同 LAN 旁路由（需对转发流量做 SNAT 或 tproxy）
-- 依赖包：`nftables`、`curl`、`ca-bundle`、`firewall4`、`ip-tiny`
+- 依赖包：`nftables`、`curl`、`ca-bundle`、`firewall4`、`ip`（`ip-tiny` 或 `ip-full` 均可）
 
 ## 安装
 

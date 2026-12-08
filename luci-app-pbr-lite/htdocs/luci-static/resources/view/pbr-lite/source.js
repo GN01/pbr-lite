@@ -160,17 +160,17 @@ return view.extend({
 			: _('include 文件尚未生成');
 
 		var k1 = kpiBox(
-			consistent ? '#5ea69b' : '#ef6c00',
+			consistent ? 'var(--pb-c-accent)' : 'var(--pb-c-warn)',
 			_('直连集合条目'),
-			pb.tag(consistent ? _('精确一致') : _('文件与内核不一致'), consistent ? '#2e7d32' : '#ef6c00'),
+			pb.tag(consistent ? _('精确一致') : _('文件与内核不一致'), consistent ? 'ok' : 'warn'),
 			fileN.toLocaleString(),
 			k1Sub
 		);
 
 		// KPI 2：最近一次更新
 		var lastRes = last ? last.result : '';
-		var lastColor = (lastRes == 'ok' || lastRes == 'nochange') ? '#2e7d32'
-			: lastRes ? '#c62828' : '#607d8b';
+		var lastColor = (lastRes == 'ok' || lastRes == 'nochange') ? 'var(--pb-c-ok)'
+			: lastRes ? 'var(--pb-c-err)' : 'var(--pb-c-idle)';
 		var cronOn = !!(st.cron && st.cron.installed);
 		var k2Sub = last
 			? _('%s · 耗时 %ds').format(pb.fmtTime(last.ts), last.duration_s || 0)
@@ -179,7 +179,7 @@ return view.extend({
 		var k2 = kpiBox(
 			lastColor,
 			_('最近一次更新'),
-			pb.tag(cronOn ? _('定时已装') : _('未装定时'), cronOn ? '#2e7d32' : '#ef6c00'),
+			pb.tag(cronOn ? _('定时已装') : _('未装定时'), cronOn ? 'ok' : 'warn'),
 			last ? pb.resultText(lastRes) : _('无记录'),
 			k2Sub
 		);
@@ -190,9 +190,9 @@ return view.extend({
 			: _('未安装定时任务，列表不会自动更新');
 
 		var k3 = kpiBox(
-			'#5ea69b',
+			'var(--pb-c-accent)',
 			_('回滚槽位与白名单'),
-			pb.tag(_('白名单 %d 条').format(cfg.direct_entries || 0), '#5ea69b'),
+			pb.tag(_('白名单 %d 条').format(cfg.direct_entries || 0), 'accent'),
 			_('%d 份备份').format(list.length),
 			k3Sub
 		);
@@ -221,7 +221,7 @@ return view.extend({
 
 		list.forEach(function(b, i) {
 			var slotNode = (i == 0)
-				? [ E('strong', {}, '1'), ' ', pb.tag(_('最新'), '#5ea69b') ]
+				? [ E('strong', {}, '1'), ' ', pb.tag(_('最新'), 'accent') ]
 				: String(i + 1);
 
 			tbody.appendChild(E('tr', {}, [
